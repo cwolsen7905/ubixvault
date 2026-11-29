@@ -28,6 +28,9 @@ var (
 	ErrDenied        = errors.New("ldapauth: authentication failed")
 	ErrNotConfigured = errors.New("ldapauth: not configured")
 	ErrInvalidName   = errors.New("ldapauth: invalid group name")
+	// ErrGroupNotFound is returned by [Method.ReadGroup] for a group with no
+	// policy mapping.
+	ErrGroupNotFound = errors.New("ldapauth: group not found")
 	ErrInvalidConfig = errors.New("ldapauth: config needs a url and user_dn")
 	// ErrInvalidCertificate is returned when certificate is not a PEM bundle of
 	// one or more CA certificates.
@@ -157,14 +160,15 @@ func (m *Method) WriteGroup(ctx context.Context, name string, policies []string)
 	return nil
 }
 
-// ReadGroup returns the policies mapped to an LDAP group (nil if unmapped).
+// ReadGroup returns the policies mapped to an LDAP group, or [ErrGroupNotFound]
+// if the group has no mapping.
 func (m *Method) ReadGroup(ctx context.Context, name string) ([]string, error) {
 	entry, err := m.store.Get(ctx, m.groupKey(name))
 	if err != nil {
 		return nil, fmt.Errorf("ldapauth: read group: %w", err)
 	}
 	if entry == nil {
-		return nil, nil
+		return nil, ErrGroupNotFound
 	}
 	var policies []string
 	if err := json.Unmarshal(entry.Value, &policies); err != nil {
@@ -216,6 +220,9 @@ func (m *Method) Login(ctx context.Context, username, password string) (*token.T
 	policySet := map[string]bool{}
 	for _, g := range groups {
 		mapped, err := m.ReadGroup(ctx, g)
+		if errors.Is(err, ErrGroupNotFound) {
+			continue // a directory group with no mapping grants nothing
+		}
 		if err != nil {
 			return nil, err
 		}

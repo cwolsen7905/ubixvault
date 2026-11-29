@@ -116,8 +116,8 @@ func TestGroupCRUD(t *testing.T) {
 	if err := m.DeleteGroup(ctx, "team"); err != nil {
 		t.Fatalf("DeleteGroup: %v", err)
 	}
-	if got, _ := m.ReadGroup(ctx, "team"); got != nil {
-		t.Fatalf("after delete ReadGroup = %v, want nil", got)
+	if got, err := m.ReadGroup(ctx, "team"); got != nil || !errors.Is(err, ErrGroupNotFound) {
+		t.Fatalf("after delete ReadGroup = %v, %v, want nil, ErrGroupNotFound", got, err)
 	}
 	if err := m.WriteGroup(ctx, "bad/name", nil); !errors.Is(err, ErrInvalidName) {
 		t.Fatalf("WriteGroup(bad/name) = %v, want ErrInvalidName", err)

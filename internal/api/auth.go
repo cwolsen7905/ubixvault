@@ -123,10 +123,16 @@ func (h *Handler) authorize(r *http.Request, tok *token.Token) (bool, error) {
 	case http.MethodDelete:
 		return acl.Allows(path, policy.Delete), nil
 	case http.MethodPost, http.MethodPut:
-		if !acl.Allows(path, policy.Create) && !acl.Allows(path, policy.Update) {
+		// create for a new entry, update for an existing one or for an action
+		// (existence.go, ADR D-025); parameter limits come from that capability.
+		cap, err := h.writeCapability(ctx, r)
+		if err != nil {
+			return false, err
+		}
+		if !acl.Allows(path, cap) {
 			return false, nil
 		}
-		return requestParametersAllowed(r, acl.Parameters(path, policy.Create, policy.Update)), nil
+		return requestParametersAllowed(r, acl.Parameters(path, cap)), nil
 	default:
 		return false, nil
 	}
