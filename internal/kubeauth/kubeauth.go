@@ -127,6 +127,15 @@ func (m *Method) Reset() {
 	m.reviewer = nil
 }
 
+// Configured reports whether a config has been stored.
+func (m *Method) Configured(ctx context.Context) (bool, error) {
+	entry, err := m.store.Get(ctx, m.configKey())
+	if err != nil {
+		return false, fmt.Errorf("kubeauth: read config: %w", err)
+	}
+	return entry != nil, nil
+}
+
 // ensureReady rebuilds the reviewer from stored config if needed (e.g. restart).
 func (m *Method) ensureReady(ctx context.Context) error {
 	m.mu.Lock()

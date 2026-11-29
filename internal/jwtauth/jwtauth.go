@@ -121,6 +121,15 @@ func (m *Method) Reset() {
 	m.discoveryURL, m.resolvedJWKSURL = "", ""
 }
 
+// Configured reports whether a config has been stored.
+func (m *Method) Configured(ctx context.Context) (bool, error) {
+	_, err := m.config(ctx)
+	if errors.Is(err, ErrNotConfigured) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (m *Method) config(ctx context.Context) (*Config, error) {
 	entry, err := m.store.Get(ctx, m.configKey())
 	if err != nil {

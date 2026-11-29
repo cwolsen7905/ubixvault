@@ -781,7 +781,8 @@ async function kvCreateVisibility(folder) {
   const probe = "secret/data/" + folder + "new-secret";
   const caps = await can([probe]);
   if (stale(g)) return;
-  $("kv-new").hidden = !allows(capsOf(caps, probe), "create", "update");
+  // A new secret needs create; changing an existing one needs update (as in Vault).
+  $("kv-new").hidden = !allows(capsOf(caps, probe), "create");
 }
 
 function goKv(p) {
@@ -797,7 +798,7 @@ async function kvFolder(p) {
   const probe = "secret/data/" + p + "new-secret";
   const [r, caps] = await Promise.all([api("LIST", KV_META(p)), can([probe])]);
   if (stale(g)) return;
-  const canCreate = allows(capsOf(caps, probe), "create", "update");
+  const canCreate = allows(capsOf(caps, probe), "create");
   const createBtn = () => actionButton("Create secret", "", () => openEditor(p, null));
   if (r.status === 404 || (r.ok && !((r.body && r.body.data && r.body.data.keys) || []).length)) {
     pageState(out, "empty", p ? "Nothing under " + p + "." : "No secrets yet.", canCreate ? [createBtn()] : []);
@@ -874,7 +875,7 @@ async function kvSecret(p, version) {
     (version ? "viewing version " + md.version : "version " + md.version) + (md.created_time ? " · created " + md.created_time : "")));
   const acts = el("div", "kv-actions");
   if (version) acts.appendChild(actionButton("Back to latest", "ghost small", () => kvSecret(p)));
-  if (allows(capsOf(caps, "secret/data/" + p), "create", "update")) {
+  if (allows(capsOf(caps, "secret/data/" + p), "update")) {
     acts.appendChild(actionButton("New version", "small", () => openEditor(p, data)));
   }
   const del = actionButton("Delete", "btn-danger small", null);
@@ -1135,7 +1136,7 @@ async function polList() {
   pageState(out, "loading", "Loading policies…");
   const [r, caps] = await Promise.all([api("LIST", POL_LIST), can(["sys/policies/acl/new-policy"])]);
   if (stale(g)) return;
-  $("pol-new").hidden = !allows(capsOf(caps, "sys/policies/acl/new-policy"), "create", "update");
+  $("pol-new").hidden = !allows(capsOf(caps, "sys/policies/acl/new-policy"), "create");
   if (!r.ok) { errorState(out, r, "sys/policies/acl"); return; }
   const keys = (r.body && r.body.data && r.body.data.keys) || [];
   if (!keys.length) { pageState(out, "empty", "No policies defined."); return; }
@@ -1294,13 +1295,11 @@ const ACCESS = {
     required: ["policies"],
   },
 };
-// found tells a real entry from a miss. Most methods answer 404 for a missing
-// name; LDAP answers 200 with null policies, so its entry is real only with them.
-function found(method, r) {
+// found reads a GET for one entry: true if it exists, false on 404, null if the
+// answer does not say (an error, a 403).
+function found(r) {
   if (r.status === 404) return false;
-  if (!r.ok) return null;
-  const d = r.body && r.body.data;
-  return method === "ldap" ? !!(d && Array.isArray(d.policies)) : true;
+  return r.ok ? true : null;
 }
 const ACCESS_ORDER = ["userpass", "approle", "kubernetes", "jwt", "cert", "ldap"];
 const accessHref = (m, name) => "#/access/" + m + (name ? "/" + encodeURIComponent(name) : "");
@@ -1374,7 +1373,7 @@ async function accessList(method) {
   pageState(out, "loading", "Loading…");
   const [r, caps] = await Promise.all([api("LIST", ACCESS_URL(method)), can([m.base + "/new-entry"])]);
   if (stale(g)) return;
-  $("access-new").hidden = !allows(capsOf(caps, m.base + "/new-entry"), "create", "update");
+  $("access-new").hidden = !allows(capsOf(caps, m.base + "/new-entry"), "create");
   $("access-new").textContent = "Create " + m.noun;
   if (r.status === 404 || (r.ok && !((r.body && r.body.data && r.body.data.keys) || []).length)) {
     pageState(out, "empty", "No " + m.noun + "s yet. " + m.about);
@@ -1407,7 +1406,7 @@ async function accessItem(method, name) {
   const extra = method === "approle" ? [path + "/role-id", path + "/secret-id"] : [];
   const [r, caps] = await Promise.all([api("GET", ACCESS_URL(method, name)), can([path, ...extra])]);
   if (stale(g)) return;
-  if (found(method, r) === false) { pageState(out, "empty", "There is no " + m.noun + " named " + name + "."); return; }
+  if (found(r) === false) { pageState(out, "empty", "There is no " + m.noun + " named " + name + "."); return; }
   if (!r.ok) { errorState(out, r, path); return; }
   const d = (r.body && r.body.data) || {};
   const c = capsOf(caps, path);
@@ -1427,7 +1426,7 @@ async function accessItem(method, name) {
   kvRows(table, m.fields.filter((f) => f.type !== "password").map((f) => [f.label, fieldText(f, d[f.k]) || "—"]));
   out.replaceChildren(acts, table);
   if (method === "approle") {
-    approleCredentials(out, name, allows(capsOf(caps, extra[0]), "read"), allows(capsOf(caps, extra[1]), "update", "create"));
+    approleCredentials(out, name, allows(capsOf(caps, extra[0]), "read"), allows(capsOf(caps, extra[1]), "update"));
   }
 }
 
@@ -1537,22 +1536,28 @@ async function saveAccess() {
   // The server's write is an upsert: refuse to "create" over an existing entry,
   // which for userpass would silently reset someone's password.
   if (!existing) {
-    // Only a 404 proves the name is free; anything else (a 403 for a token that
-    // may write but not read, an outage) could hide an entry, so stop.
+    // Say so if the name is taken. The server is the real guard: a write to an
+    // existing entry needs update, so a token that may only create cannot
+    // replace one. A token that cannot read (403) goes on and lets it decide;
+    // any other failure stops, since it could hide an entry.
     const prior = await api("GET", ACCESS_URL(method, name));
-    const there = found(method, prior);
+    const there = found(prior);
     if (there) {
       toast("A " + m.noun + " named " + name + " already exists. Open it to edit.", "error");
       $("access-name").focus();
       return;
     }
-    if (there === null) {
+    if (there === null && prior.status !== 403) {
       toast("Could not check whether " + name + " exists (" + friendlyError(prior.status, prior.body) + "). Nothing was saved.", "error");
       return;
     }
   }
   const r = await api("POST", ACCESS_URL(method, name), body);
-  if (!r.ok) { toast(friendlyError(r.status, r.body), "error"); return; }
+  if (!r.ok) {
+    const hint = !existing && r.status === 403 ? " If a " + m.noun + " named " + name + " already exists, your token may only create new ones." : "";
+    toast(friendlyError(r.status, r.body) + hint, "error");
+    return;
+  }
   closeAccessEditor();
   toast("Saved " + name + ".");
   const href = accessHref(method, name);

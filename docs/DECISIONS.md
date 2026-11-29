@@ -727,3 +727,44 @@ every auth method (JWT, Kubernetes, AppRole, cert, userpass) merge partial
 updates under a per-method lock, so a superuser can change one field of a role
 without having to resend, and be allowed to send, the rest. LDAP group writes
 carry only policies, so they still replace.
+
+## D-025 — `create` and `update` follow existence, as in Vault
+
+**Status:** Accepted · 2026-11-28 · ships in 1.9.0
+
+**Decision:** a `POST`/`PUT` needs `create` when it writes an entry that does
+not exist yet and `update` when the entry exists, as in Vault. Until now either
+capability allowed any write. A route that names a stored entry has an
+existence check (`internal/api/existence.go`): KV v2 data, ACL policies, both
+quota kinds, transit keys, database config and roles, PKI roles, every auth
+method's roles and users, LDAP groups, and the Kubernetes, JWT and LDAP
+configs. Every other write is an action or a singleton (transit encrypt, PKI
+issue, AppRole `secret-id`, identity writes, `sys/quotas/config`, the root CA)
+and needs `update`, which is how Vault treats a write with no existence check.
+Parameter limits (D-024) come from the rule for the capability the write needs.
+The cubbyhole and the token's own `-self` paths stay exempt, as before.
+
+**Why:** the loose rule made `create` mean "write anything". A policy meant to
+let someone onboard new users (`create` on `auth/userpass/users/*`) also let
+them reset any existing user's password, and `update` alone could add entries
+nobody meant to allow. Matching Vault also means a policy written for Vault
+grants the same thing here.
+
+**How:** `authorize` looks the route up by the request's matched pattern
+(`r.Pattern`) in one table, so no route registration changes and a handler
+cannot forget the check. A read error other than "not found" fails the request.
+A test holds every table key to a registered write route, so a mistyped key
+cannot quietly turn a route into "update".
+
+**Options rejected:** *Apply it to auth-method entries only* (where it was
+found): smaller, but KV, policies, transit and PKI would keep treating the two
+capabilities as one. *A create-only flag on writes:* not Vault-compatible, and
+it leaves the policy meaning wrong. *Keep "either" on routes with no existence
+check:* no policy would break there, but those routes would differ from Vault.
+
+**Trade-off / follow-up:** a policy that grants only `create` or only `update`
+allows less than before, so this ships in a minor release with an upgrade check
+(`docs/release-notes/v1.9.0-create-update-check.sh`). The existence check and
+the write are separate steps, so two writers racing to create the same name can
+both pass as `create`; Vault has the same window. Identity entity and group
+writes take their target from the body and need `update`.

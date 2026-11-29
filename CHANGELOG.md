@@ -6,6 +6,33 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- **`create` and `update` follow existence, as in Vault** (ADR D-025).
+  A write to an entry that does not exist yet needs `create`; a write to one
+  that exists needs `update`. Until now either one allowed any write, so a
+  policy granting only `create` on `auth/userpass/users/*` could reset any
+  existing user's password. The check covers KV v2 data, ACL policies, quotas,
+  transit keys, database config and roles, PKI roles, every auth method's roles
+  and users, LDAP groups, and the Kubernetes, JWT and LDAP configs. Other
+  writes (transit encrypt and friends, PKI issue, AppRole `secret-id`, identity
+  writes, `sys/quotas/config`, the root CA) need `update`, as in Vault.
+  Parameter limits come from the rule for that capability.
+  **Breaking for a policy that grants only one of the two:** it now allows
+  less. Before upgrading, run
+  [`docs/release-notes/v1.9.0-create-update-check.sh`](docs/release-notes/v1.9.0-create-update-check.sh),
+  which lists every such rule.
+- **Console:** Create buttons need `create`; New version, Edit and AppRole's
+  Generate secret ID need `update`, matching the server. Creating a user or
+  role with a token that can create but not read now lets the server decide,
+  instead of stopping.
+
+### Fixed
+
+- **Reading an LDAP group with no mapping answers `404`**, as the other auth
+  methods' roles do and as in Vault. It answered `200` with `null` policies.
+  Login is unchanged: a directory group with no mapping grants nothing.
+
 ## [1.8.1] — 2026-11-28
 
 > The `vault` and `bao` CLIs' `kv` commands work against uBixVault. They ask

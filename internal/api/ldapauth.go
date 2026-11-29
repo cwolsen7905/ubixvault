@@ -151,6 +151,8 @@ func writeLDAPError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusServiceUnavailable, "vault is sealed")
 	case errors.Is(err, ldapauth.ErrDenied):
 		writeError(w, http.StatusForbidden, "permission denied")
+	case errors.Is(err, ldapauth.ErrGroupNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, ldapauth.ErrNotConfigured):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, token.ErrRootPolicy):
