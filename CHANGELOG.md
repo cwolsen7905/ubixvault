@@ -6,6 +6,13 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.9.0] — 2026-11-28
+
+> Policies mean what they say, as in Vault: writing a new entry needs
+> `create`, changing an existing one needs `update`. **Breaking for a policy
+> that grants only one of the two;** run the check script below before
+> upgrading. No storage migration.
+
 ### Changed
 
 - **`create` and `update` follow existence, as in Vault** (ADR D-025).
@@ -32,6 +39,7 @@ All notable changes to uBixVault are documented here. The format is based on
 - **Reading an LDAP group with no mapping answers `404`**, as the other auth
   methods' roles do and as in Vault. It answered `200` with `null` policies.
   Login is unchanged: a directory group with no mapping grants nothing.
+- **Chart 0.1.27 (appVersion 1.9.0).**
 
 ## [1.8.1] — 2026-11-28
 
@@ -827,6 +835,7 @@ Eleventh beta: cloud-KMS / HSM auto-unseal — the last 1.0 engineering gate.
   a failing or slow command leaves the vault sealed (fail-safe). Joins the static
   KEK and transit seals behind the same interface.
 
+[1.9.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.9.0
 [1.8.1]: https://github.com/ubixsys/ubixvault/releases/tag/v1.8.1
 [1.8.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.8.0
 [1.7.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.7.0
