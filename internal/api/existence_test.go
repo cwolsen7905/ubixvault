@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -130,5 +131,21 @@ func TestWriteExistenceRoutesAreRegistered(t *testing.T) {
 		if _, pattern := h.mux.Handler(req); routePath(pattern) != route {
 			t.Errorf("writeExistence route %q is not a registered write route (matched %q)", route, pattern)
 		}
+	}
+}
+
+// A token with neither create nor update is refused before any existence
+// lookup, so a failing lookup cannot turn its 403 into a 500.
+func TestNoWriteGrantRefusedBeforeLookup(t *testing.T) {
+	h, root := unsealedHandler(t)
+	setPolicy(t, h, root, "reader", `{"path":{"secret/data/app/*":{"capabilities":["read"]}}}`)
+	tok := tokenWith(t, h, root, `{"policies":["reader"],"ttl":"1h"}`)
+	saved := writeExistence["/v1/secret/data/{path...}"]
+	writeExistence["/v1/secret/data/{path...}"] = func(*Handler, *http.Request) (bool, error) {
+		return false, errors.New("lookup must not run")
+	}
+	t.Cleanup(func() { writeExistence["/v1/secret/data/{path...}"] = saved })
+	if rec := doAuth(t, h, "POST", "/v1/secret/data/app/x", `{"data":{"k":"v"}}`, tok); rec.Code != http.StatusForbidden {
+		t.Fatalf("no write grant: %d %s, want 403", rec.Code, rec.Body)
 	}
 }
