@@ -105,6 +105,18 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 		NumUses     int    `json:"num_uses"`
 		Type        string `json:"type"`
 		EntityAlias string `json:"entity_alias"`
+		// Sent by the vault and bao CLIs. explicit_max_ttl caps the token's
+		// lifetime, renewals included. No token gets a default policy here, so
+		// no_default_policy changes nothing. no_parent asks for what root and
+		// sudo creates already are, an orphan, and needs root or sudo as in
+		// Vault. Periodic, non-renewable and metadata-carrying tokens are not
+		// supported and are refused unless left at their zero value.
+		ExplicitMaxTTL  vaultDuration     `json:"explicit_max_ttl"`
+		Period          vaultDuration     `json:"period"`
+		Renewable       *bool             `json:"renewable"`
+		NoParent        bool              `json:"no_parent"`
+		NoDefaultPolicy bool              `json:"no_default_policy"`
+		Meta            map[string]string `json:"meta"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -119,20 +131,34 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 	case req.EntityAlias != "":
 		writeError(w, http.StatusBadRequest, "entity_alias is not supported")
 		return
+	case req.Renewable != nil && !*req.Renewable:
+		writeError(w, http.StatusBadRequest, "renewable=false is not supported; use explicit_max_ttl to cap the token's lifetime")
+		return
+	case len(req.Meta) > 0:
+		writeError(w, http.StatusBadRequest, "meta is not supported")
+		return
 	}
 
-	var ttl time.Duration
-	if req.TTL != "" {
-		d, perr := time.ParseDuration(string(req.TTL))
-		if perr != nil || d <= 0 {
-			writeError(w, http.StatusBadRequest, "ttl must be a positive duration (e.g. \"1h\")")
-			return
-		}
-		ttl = d
-	}
-
-	parent, ok := tokenFromContext(r.Context())
+	// As in Vault, a zero ttl (the CLIs send "0s") means the default.
+	ttl, ok := parseOptionalDuration(w, string(req.TTL), "ttl")
 	if !ok {
+		return
+	}
+	explicitMax, ok := parseOptionalDuration(w, string(req.ExplicitMaxTTL), "explicit_max_ttl")
+	if !ok {
+		return
+	}
+	period, ok := parseOptionalDuration(w, string(req.Period), "period")
+	if !ok {
+		return
+	}
+	if period != 0 {
+		writeError(w, http.StatusBadRequest, "periodic tokens are not supported")
+		return
+	}
+
+	parent, found := tokenFromContext(r.Context())
+	if !found {
 		writeError(w, http.StatusInternalServerError, "no token on request")
 		return
 	}
@@ -142,6 +168,11 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 	sudo, err := h.hasSudo(r.Context(), parent, "auth/token/create")
 	if err != nil {
 		writeInternal(w, err)
+		return
+	}
+
+	if req.NoParent && !sudo {
+		writeError(w, http.StatusBadRequest, "root or sudo privileges required to create orphan token")
 		return
 	}
 
@@ -164,7 +195,9 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 		// with the parent (ADR D-022). Root- and sudo-created tokens are orphans,
 		// like Vault's create-orphan, so revoking an operator's token does not
 		// take down every token they ever issued.
-		tok, err = h.tokens.CreateChild(r.Context(), parent, req.Policies, ttl)
+		tok, err = h.tokens.CreateChild(r.Context(), parent, req.Policies, ttl, explicitMax)
+	case explicitMax > 0:
+		tok, err = h.tokens.CreateCapped(r.Context(), req.Policies, ttl, explicitMax)
 	case ttl > 0:
 		tok, err = h.tokens.CreateWithTTL(r.Context(), req.Policies, ttl)
 	default:

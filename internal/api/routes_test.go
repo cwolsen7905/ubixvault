@@ -117,9 +117,69 @@ func TestTokenCreateVaultClientFields(t *testing.T) {
 		`{"policies":["p"],"num_uses":1}`,
 		`{"policies":["p"],"type":"batch"}`,
 		`{"policies":["p"],"entity_alias":"someone"}`,
+		`{"policies":["p"],"period":"1h"}`,
+		`{"policies":["p"],"renewable":false}`,
+		`{"policies":["p"],"meta":{"a":"b"}}`,
+		`{"policies":["p"],"explicit_max_ttl":"-1s"}`,
+		`{"policies":["p"],"ttl":"soon"}`,
 	} {
 		if rec := doAuth(t, h, "PUT", "/v1/auth/token/create", bad, root); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", bad, rec.Code)
 		}
+	}
+}
+
+// The bodies the vault and bao CLIs send for `token create`, captured from
+// OpenBao's CLI 2.7.3: every duration as "0s" when unset, and renewable true.
+func TestTokenCreateCLIBodies(t *testing.T) {
+	h, root := unsealedHandler(t)
+	for _, body := range []string{
+		`{"ttl":"0s","explicit_max_ttl":"0s","period":"0s","display_name":"","num_uses":0,"renewable":true,"type":"service","entity_alias":""}`,
+		`{"policies":["a"],"ttl":"1h0m0s","explicit_max_ttl":"2h0m0s","period":"0s","display_name":"","num_uses":0,"renewable":true,"type":"service","entity_alias":""}`,
+		`{"ttl":"0s","explicit_max_ttl":"0s","period":"0s","no_parent":true,"no_default_policy":true,"display_name":"ci","num_uses":0,"renewable":true,"type":"service","entity_alias":""}`,
+	} {
+		rec := doAuth(t, h, "POST", "/v1/auth/token/create", body, root)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s = %d, body=%s", body, rec.Code, rec.Body.String())
+			continue
+		}
+		if ld := decode[map[string]any](t, rec)["auth"].(map[string]any)["lease_duration"].(float64); ld <= 0 {
+			t.Errorf("%s: lease_duration %v, want the default TTL, not a token that never expires", body, ld)
+		}
+	}
+}
+
+// explicit_max_ttl caps the first lease and every renewal.
+func TestTokenCreateExplicitMaxTTL(t *testing.T) {
+	h, root := unsealedHandler(t)
+	setPolicy(t, h, root, "renewer", `{"path":{"auth/token/renew-self":{"capabilities":["update"]}}}`)
+	rec := doAuth(t, h, "POST", "/v1/auth/token/create", `{"policies":["renewer"],"ttl":"1h","explicit_max_ttl":"30m"}`, root)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	auth := decode[map[string]any](t, rec)["auth"].(map[string]any)
+	if ld := auth["lease_duration"].(float64); ld > 1800 {
+		t.Fatalf("lease_duration = %v, want at most the 30m cap", ld)
+	}
+	rec = doAuth(t, h, "POST", "/v1/auth/token/renew-self", `{"increment":"24h"}`, auth["client_token"].(string))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("renew-self = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if ld := decode[map[string]any](t, rec)["auth"].(map[string]any)["lease_duration"].(float64); ld > 1800 {
+		t.Fatalf("renewed lease_duration = %v, want at most the 30m cap", ld)
+	}
+}
+
+// no_parent needs root or sudo, as in Vault; without them a token's children are
+// always revoked with it.
+func TestTokenCreateNoParentNeedsSudo(t *testing.T) {
+	h, root := unsealedHandler(t)
+	setPolicy(t, h, root, "minter", `{"path":{"auth/token/create":{"capabilities":["update"]}}}`)
+	minter := tokenWith(t, h, root, `{"policies":["minter"],"ttl":"1h"}`)
+	if rec := doAuth(t, h, "POST", "/v1/auth/token/create", `{"policies":["minter"],"no_parent":true}`, minter); rec.Code != http.StatusBadRequest {
+		t.Fatalf("orphan without sudo = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := doAuth(t, h, "POST", "/v1/auth/token/create", `{"policies":["minter"],"no_parent":true}`, root); rec.Code != http.StatusOK {
+		t.Fatalf("orphan by root = %d, body=%s", rec.Code, rec.Body.String())
 	}
 }
