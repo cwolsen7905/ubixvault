@@ -144,6 +144,10 @@ ubixvault operator init -shares 5 -threshold 3      # save the keys + root token
 ubixvault operator unseal <key>                     # repeat until unsealed
 ```
 
+The threshold is at least 2, except for a single key: `-shares 1 -threshold 1`, as in
+Vault, gives one unseal key that is the whole master key. Use it only for development and
+tests, where one person holding everything is acceptable.
+
 **Auto-unseal.** The master key is wrapped by a 32-byte key-encryption key (KEK),
 so the server unseals itself on startup — no manual step:
 

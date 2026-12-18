@@ -116,7 +116,7 @@ func TestAPIErrorMessage(t *testing.T) {
 	c := New(srv.URL, "")
 
 	// Invalid init config -> 400 with an error message.
-	_, err := c.Init(ctx, 1, 1)
+	_, err := c.Init(ctx, 3, 1)
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		t.Fatalf("want APIError, got %v", err)

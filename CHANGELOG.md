@@ -8,6 +8,12 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ### Fixed
 
+- **`operator init` with 1 share and threshold 1 works**, as in Vault, for
+  development and test setups; the one key is the whole master key. It
+  answered 400 `invalid share configuration`. Rekey and auto-unseal recovery
+  keys follow the same rule, and the console's init form allows it. Several
+  shares with a threshold of 1 stay refused, since each would be the whole key.
+
 - **`vault token create` and `bao token create` work.** The CLIs send
   `explicit_max_ttl`, `period` and `renewable` on every call, and `ttl` as
   `"0s"` when unset; uBixVault refused the first as an unknown field and the

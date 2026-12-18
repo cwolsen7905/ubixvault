@@ -234,8 +234,9 @@ func TestUnsealBeforeInitialize(t *testing.T) {
 func TestInvalidInitConfig(t *testing.T) {
 	ctx := context.Background()
 	for _, cfg := range []InitConfig{
-		{SecretShares: 1, SecretThreshold: 1},
 		{SecretShares: 3, SecretThreshold: 1},
+		{SecretShares: 1, SecretThreshold: 2},
+		{SecretShares: 0, SecretThreshold: 0},
 		{SecretShares: 3, SecretThreshold: 4},
 		{SecretShares: 256, SecretThreshold: 2},
 	} {
