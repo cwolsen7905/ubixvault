@@ -6,6 +6,11 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-18
+
+> The `vault` and `bao` CLIs' `token create` and a single-key `operator init`
+> work, as in Vault. Nothing that worked before changes. No storage migration.
+
 ### Fixed
 
 - **`operator init` with 1 share and threshold 1 works**, as in Vault, for
@@ -13,7 +18,6 @@ All notable changes to uBixVault are documented here. The format is based on
   answered 400 `invalid share configuration`. Rekey and auto-unseal recovery
   keys follow the same rule, and the console's init form allows it. Several
   shares with a threshold of 1 stay refused, since each would be the whole key.
-
 - **`vault token create` and `bao token create` work.** The CLIs send
   `explicit_max_ttl`, `period` and `renewable` on every call, and `ttl` as
   `"0s"` when unset; uBixVault refused the first as an unknown field and the
@@ -25,6 +29,7 @@ All notable changes to uBixVault are documented here. The format is based on
   tokens they create are already orphans. Periodic tokens (`period`),
   `renewable=false` and `meta` are not supported and are refused with a message
   saying so, never silently ignored.
+- **Chart 0.1.28 (appVersion 1.10.0).**
 
 ## [1.9.0] — 2026-11-28
 
@@ -855,6 +860,7 @@ Eleventh beta: cloud-KMS / HSM auto-unseal — the last 1.0 engineering gate.
   a failing or slow command leaves the vault sealed (fail-safe). Joins the static
   KEK and transit seals behind the same interface.
 
+[1.10.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.10.0
 [1.9.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.9.0
 [1.8.1]: https://github.com/ubixsys/ubixvault/releases/tag/v1.8.1
 [1.8.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.8.0

@@ -187,6 +187,7 @@ partial analogs are completed.
 - [x] **Delegated policy administration** (1.7.0) — ACL `allowed_parameters` / `denied_parameters` / `required_parameters` (ADR D-024); partial role updates and `token_policies` on every auth method; `sys/capabilities(-self)`; roles can no longer grant `root`.
 - [x] **Console as an application** (1.8.0) — sidebar, dashboard, key/value browser, users and roles for every auth method, controls that follow `sys/capabilities-self`, sign-in methods from `sys/internal/ui/mounts`, system-following themes; Helm `sealExternal`.
 - [x] **Create and update follow existence** (1.9.0) — a new entry needs `create`, an existing one `update`, actions `update`, as in Vault (ADR D-025).
+- [x] **CLI token create and single-key init** (1.10.0): `explicit_max_ttl` caps a token's lifetime, the CLIs' `token create` fields are accepted or refused by name, and `operator init` takes 1 share with threshold 1, as in Vault.
 
 ### Toward Vault Enterprise parity (Enterprise-differentiated features)
 Mostly large and compliance-oriented; listed so the gap is explicit (see
