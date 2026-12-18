@@ -316,7 +316,7 @@ func TestCreateChildCannotOutliveParent(t *testing.T) {
 	}
 	bound := now.Add(2 * time.Hour)
 
-	child, err := st.CreateChild(ctx, parent, []string{"p"}, 876000*time.Hour)
+	child, err := st.CreateChild(ctx, parent, []string{"p"}, 876000*time.Hour, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestCreateChildCannotOutliveParent(t *testing.T) {
 	}
 
 	// Inside the bound, the requested TTL applies as usual.
-	short, _ := st.CreateChild(ctx, parent, []string{"p"}, 30*time.Minute)
+	short, _ := st.CreateChild(ctx, parent, []string{"p"}, 30*time.Minute, 0)
 	if want := now.Add(30 * time.Minute); !short.ExpiresAt.Equal(want) {
 		t.Fatalf("short child expiry = %v, want %v", short.ExpiresAt, want)
 	}
@@ -349,9 +349,9 @@ func TestRevokeTree(t *testing.T) {
 
 	root, _ := st.CreateRoot(ctx)
 	parent, _ := st.CreateWithTTL(ctx, []string{"p"}, time.Hour) // an orphan (root-issued)
-	child, _ := st.CreateChild(ctx, parent, []string{"p"}, time.Hour)
-	grandchild, _ := st.CreateChild(ctx, child, []string{"p"}, time.Hour)
-	sibling, _ := st.CreateChild(ctx, parent, []string{"p"}, time.Hour)
+	child, _ := st.CreateChild(ctx, parent, []string{"p"}, time.Hour, 0)
+	grandchild, _ := st.CreateChild(ctx, child, []string{"p"}, time.Hour, 0)
+	sibling, _ := st.CreateChild(ctx, parent, []string{"p"}, time.Hour, 0)
 	bystander, _ := st.CreateWithTTL(ctx, []string{"p"}, time.Hour)
 
 	// Revoking a leaf leaves the rest.
@@ -398,7 +398,7 @@ func TestSweepCascadesToChildren(t *testing.T) {
 	parent, _ := st.CreateWithTTL(ctx, []string{"p"}, time.Hour)
 	parent.MaxExpiresAt = now.Add(10 * time.Hour)
 	_ = st.save(ctx, parent)
-	child, _ := st.CreateChild(ctx, parent, []string{"p"}, 5*time.Hour) // outlives the parent's current expiry
+	child, _ := st.CreateChild(ctx, parent, []string{"p"}, 5*time.Hour, 0) // outlives the parent's current expiry
 
 	*now = now.Add(2 * time.Hour) // parent expired, child not
 	if _, err := st.Lookup(ctx, child.ID); err != nil {
@@ -505,5 +505,52 @@ func TestCreateForLoginRefusesRoot(t *testing.T) {
 	}
 	if _, err := st.CreateForLogin(context.Background(), []string{"app"}, 0, 0, "jwt", "sa", nil); err != nil {
 		t.Fatalf("CreateForLogin(app) = %v", err)
+	}
+}
+
+// explicit_max_ttl: neither the expiry nor any renewal passes now plus the cap,
+// for orphans and children alike; a child keeps the tighter of the cap and its
+// parent's ceiling.
+func TestExplicitMaxTTL(t *testing.T) {
+	ctx := context.Background()
+	st, _, now := clockedStore()
+	start := *now
+	capAt := start.Add(2 * time.Hour)
+
+	tok, err := st.CreateCapped(ctx, []string{"p"}, time.Hour, 2*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := start.Add(time.Hour); !tok.ExpiresAt.Equal(want) || !tok.MaxExpiresAt.Equal(capAt) {
+		t.Fatalf("ExpiresAt=%v MaxExpiresAt=%v, want %v and %v", tok.ExpiresAt, tok.MaxExpiresAt, want, capAt)
+	}
+	*now = start.Add(50 * time.Minute)
+	renewed, err := st.Renew(ctx, tok.ID, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !renewed.ExpiresAt.Equal(capAt) {
+		t.Fatalf("renewed to %v, want the cap %v", renewed.ExpiresAt, capAt)
+	}
+
+	// A ttl past the cap is cut to it.
+	*now = start
+	long, _ := st.CreateCapped(ctx, []string{"p"}, 5*time.Hour, 2*time.Hour)
+	if !long.ExpiresAt.Equal(capAt) {
+		t.Fatalf("ttl past the cap: expiry %v, want %v", long.ExpiresAt, capAt)
+	}
+
+	parent, _ := st.CreateWithTTL(ctx, []string{"p"}, 3*time.Hour)
+	parent.MaxExpiresAt = start.Add(3 * time.Hour)
+	if err := st.save(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	child, _ := st.CreateChild(ctx, parent, []string{"p"}, time.Hour, 2*time.Hour)
+	if !child.MaxExpiresAt.Equal(capAt) {
+		t.Fatalf("child under a 3h parent with a 2h cap: ceiling %v, want %v", child.MaxExpiresAt, capAt)
+	}
+	loose, _ := st.CreateChild(ctx, parent, []string{"p"}, time.Hour, 10*time.Hour)
+	if want := start.Add(3 * time.Hour); !loose.MaxExpiresAt.Equal(want) {
+		t.Fatalf("child with a cap past its parent's ceiling: %v, want the parent's %v", loose.MaxExpiresAt, want)
 	}
 }

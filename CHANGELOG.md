@@ -6,6 +6,20 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **`vault token create` and `bao token create` work.** The CLIs send
+  `explicit_max_ttl`, `period` and `renewable` on every call, and `ttl` as
+  `"0s"` when unset; uBixVault refused the first as an unknown field and the
+  last as a non-positive TTL. Now `explicit_max_ttl` caps the token's lifetime:
+  neither its expiry nor any renewal passes it (for a child, the tighter of
+  this and its parent's ceiling). A zero `ttl` means the default TTL, as in
+  Vault. `no_default_policy` is accepted (uBixVault attaches no default
+  policy). `no_parent` needs root or `sudo` on `auth/token/create`, as in Vault;
+  tokens they create are already orphans. Periodic tokens (`period`),
+  `renewable=false` and `meta` are not supported and are refused with a message
+  saying so, never silently ignored.
+
 ## [1.9.0] — 2026-11-28
 
 > Policies mean what they say, as in Vault: writing a new entry needs
