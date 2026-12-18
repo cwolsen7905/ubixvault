@@ -137,7 +137,7 @@ func TestInitTwiceIsError(t *testing.T) {
 }
 
 func TestInitInvalidConfig(t *testing.T) {
-	rec := do(t, newTestHandler(), "POST", "/v1/sys/init", `{"secret_shares":1,"secret_threshold":1}`)
+	rec := do(t, newTestHandler(), "POST", "/v1/sys/init", `{"secret_shares":3,"secret_threshold":1}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
 	}

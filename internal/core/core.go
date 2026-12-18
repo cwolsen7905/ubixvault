@@ -249,8 +249,7 @@ func (c *Core) Initialize(ctx context.Context, cfg InitConfig) (*InitResult, err
 	}
 	// Both modes need a valid k-of-n configuration (unseal shares for Shamir,
 	// recovery shares for auto-unseal).
-	if cfg.SecretShares < 2 || cfg.SecretShares > 255 ||
-		cfg.SecretThreshold < 2 || cfg.SecretThreshold > cfg.SecretShares {
+	if !validShares(cfg.SecretShares, cfg.SecretThreshold) {
 		return nil, ErrInvalidConfig
 	}
 
@@ -327,7 +326,7 @@ func (c *Core) Initialize(ctx context.Context, cfg InitConfig) (*InitResult, err
 			return nil, fmt.Errorf("core: generate recovery key: %w", err)
 		}
 		defer zero(recoveryKey)
-		recoveryShares, err := shamir.Split(recoveryKey, cfg.SecretShares, cfg.SecretThreshold)
+		recoveryShares, err := splitKey(recoveryKey, cfg.SecretShares, cfg.SecretThreshold)
 		if err != nil {
 			c.barrier.Seal()
 			return nil, fmt.Errorf("core: split recovery key: %w", err)
@@ -347,7 +346,7 @@ func (c *Core) Initialize(ctx context.Context, cfg InitConfig) (*InitResult, err
 
 	// Shamir mode: re-seal, split the master key, and return the shares.
 	c.barrier.Seal()
-	shares, err := shamir.Split(masterKey, cfg.SecretShares, cfg.SecretThreshold)
+	shares, err := splitKey(masterKey, cfg.SecretShares, cfg.SecretThreshold)
 	if err != nil {
 		return nil, fmt.Errorf("core: split master key: %w", err)
 	}
@@ -431,7 +430,7 @@ func (c *Core) Unseal(ctx context.Context, share []byte) (*SealStatus, error) {
 		return c.statusLocked(cfg, true), nil
 	}
 
-	masterKey, err := shamir.Combine(c.progress)
+	masterKey, err := combineKey(c.progress, cfg.Threshold)
 	if err != nil {
 		c.resetProgress()
 		return nil, fmt.Errorf("core: combine shares: %w", err)
@@ -512,7 +511,7 @@ func (c *Core) GenerateRootUpdate(ctx context.Context, nonce string, share []byt
 		return &RootGenStatus{Started: true, Nonce: nonce, Progress: len(c.rootAttempt.progress), Required: cfg.Threshold}, nil
 	}
 
-	combined, err := shamir.Combine(c.rootAttempt.progress)
+	combined, err := combineKey(c.rootAttempt.progress, cfg.Threshold)
 	if err != nil {
 		c.rootAttempt = nil
 		return nil, fmt.Errorf("core: combine shares: %w", err)
@@ -581,7 +580,7 @@ func (c *Core) GenerateRootStatus(ctx context.Context) (*RootGenStatus, error) {
 // unsealed. The barrier key and all data are untouched, so the vault keeps
 // serving throughout.
 func (c *Core) RekeyInit(ctx context.Context, newShares, newThreshold int) (*RekeyStatus, error) {
-	if newShares < 2 || newShares > 255 || newThreshold < 2 || newThreshold > newShares {
+	if !validShares(newShares, newThreshold) {
 		return nil, ErrInvalidConfig
 	}
 
@@ -655,7 +654,7 @@ func (c *Core) RekeyUpdate(ctx context.Context, nonce string, share []byte) (*Re
 		}, nil
 	}
 
-	oldMasterKey, err := shamir.Combine(c.rekey.progress)
+	oldMasterKey, err := combineKey(c.rekey.progress, cfg.Threshold)
 	if err != nil {
 		c.rekey = nil
 		return nil, fmt.Errorf("core: combine shares: %w", err)
@@ -683,7 +682,7 @@ func (c *Core) RekeyUpdate(ctx context.Context, nonce string, share []byte) (*Re
 	// disk. Only then rewrap the keyring and commit the new share configuration.
 	newShares := c.rekey.newShares
 	newThreshold := c.rekey.newThreshold
-	shares, err := shamir.Split(newMasterKey, newShares, newThreshold)
+	shares, err := splitKey(newMasterKey, newShares, newThreshold)
 	if err != nil {
 		c.rekey = nil
 		return nil, fmt.Errorf("core: split master key: %w", err)
@@ -851,4 +850,40 @@ func zero(b []byte) {
 	for i := range b {
 		b[i] = 0
 	}
+}
+
+// validShares reports whether n shares with threshold t is a configuration
+// uBixVault accepts: as in Vault, either a single share (t = n = 1, for dev and
+// test setups) or 2 <= t <= n <= 255. Several shares with a threshold of 1 are
+// refused, since each would then be the whole key.
+func validShares(n, t int) bool {
+	return (n == 1 && t == 1) || (t >= 2 && t <= n && n <= 255)
+}
+
+// oneShareX is the x-coordinate of the single share of a 1-of-1 split.
+const oneShareX = 1
+
+// splitKey splits key into n shares, any t of which rebuild it. A 1-of-1 split
+// is the degree-0 case of Shamir's scheme: the one share is the key itself
+// followed by an x-coordinate, the same layout as every other share.
+func splitKey(key []byte, n, t int) ([][]byte, error) {
+	if n == 1 && t == 1 {
+		share := make([]byte, len(key)+1)
+		copy(share, key)
+		share[len(key)] = oneShareX
+		return [][]byte{share}, nil
+	}
+	return shamir.Split(key, n, t)
+}
+
+// combineKey rebuilds a key from shares made by splitKey with the given
+// threshold.
+func combineKey(shares [][]byte, threshold int) ([]byte, error) {
+	if threshold != 1 {
+		return shamir.Combine(shares)
+	}
+	if len(shares) != 1 || len(shares[0]) < 2 || shares[0][len(shares[0])-1] != oneShareX {
+		return nil, shamir.ErrShareLength
+	}
+	return append([]byte(nil), shares[0][:len(shares[0])-1]...), nil
 }

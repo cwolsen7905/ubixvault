@@ -323,8 +323,9 @@ function secretList(out, title, values) {
 async function initVault() {
   const shares = parseInt($("init-shares").value, 10);
   const threshold = parseInt($("init-threshold").value, 10);
-  if (!(shares >= 2 && shares <= 255 && threshold >= 2 && threshold <= shares)) {
-    panelMsg("init-out", "error", "Use 2–255 shares, and a threshold from 2 up to the number of shares.");
+  const single = shares === 1 && threshold === 1;
+  if (!single && !(shares >= 2 && shares <= 255 && threshold >= 2 && threshold <= shares)) {
+    panelMsg("init-out", "error", "Use 2 to 255 shares with a threshold from 2 up to the number of shares, or 1 share with threshold 1 (for testing only).");
     return;
   }
   const r = await api("POST", "/v1/sys/init", { secret_shares: shares, secret_threshold: threshold });
