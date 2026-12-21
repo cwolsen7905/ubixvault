@@ -10,13 +10,13 @@ active/standby HA over MySQL storage (`ha.enabled`).
 ## Prerequisites
 
 - Kubernetes ≥ 1.24
-- A container image built from the repo-root `Dockerfile`, pushed somewhere your
-  cluster can pull. No image is published yet — build and push your own:
+- Nothing to build: the chart pulls `ghcr.io/ubixsys/ubixvault` at its `appVersion`
+  (multi-arch, published by CI for every release tag). To run your own build instead,
+  build the repo-root `Dockerfile`, push it, and set `image.repository` and `image.tag`:
 
   ```sh
-  docker build -t <your-registry>/ubixvault:0.2.0-beta.1 \
-    --build-arg VERSION=0.2.0-beta.1 .
-  docker push <your-registry>/ubixvault:0.2.0-beta.1
+  docker build -t <your-registry>/ubixvault:<version> --build-arg VERSION=<version> .
+  docker push <your-registry>/ubixvault:<version>
   ```
 - A `StorageClass` for the encrypted data volume (or an existing PVC).
 - For TLS: either a `kubernetes.io/tls` Secret, or cert-manager.
@@ -27,7 +27,6 @@ active/standby HA over MySQL storage (`ha.enabled`).
 # Minimal (TLS via an existing Secret, auto-unseal via an existing Secret):
 helm install vault ./deploy/charts/ubixvault \
   --namespace ubixvault-prod \
-  --set image.repository=<your-registry>/ubixvault \
   --set tls.existingSecret=ubixvault-tls \
   --set autoUnseal.existingSecret=ubixvault-kek
 ```
@@ -74,7 +73,6 @@ kubectl -n "$NS" create secret generic ubixvault-kek \
 
 # 4. Install (DSN comes from the Secret; no data PVC is provisioned).
 helm upgrade --install vault ./deploy/charts/ubixvault -n "$NS" \
-  --set image.tag=0.2.0-beta.10 \
   --set storage.type=mysql --set storage.mysql.dsnSecret=ubixvault-db \
   --set autoUnseal.existingSecret=ubixvault-kek \
   --set tls.existingSecret=tls-wildcard-ubixsys-prod \

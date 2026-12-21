@@ -6,6 +6,12 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Documentation
+
+- The chart README no longer says no image is published: the chart pulls
+  `ghcr.io/ubixsys/ubixvault` at its `appVersion`, and its install examples stop
+  pinning an old tag or a private registry.
+
 ## [1.10.0] - 2026-12-18
 
 > The `vault` and `bao` CLIs' `token create` and a single-key `operator init`
