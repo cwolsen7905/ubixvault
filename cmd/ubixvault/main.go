@@ -30,6 +30,7 @@ import (
 	"github.com/cwolsen7905/ubixvault/internal/client"
 	"github.com/cwolsen7905/ubixvault/internal/cluster"
 	"github.com/cwolsen7905/ubixvault/internal/core"
+	"github.com/cwolsen7905/ubixvault/internal/lockout"
 	"github.com/cwolsen7905/ubixvault/internal/ratelimit"
 	"github.com/cwolsen7905/ubixvault/internal/seal"
 	"github.com/cwolsen7905/ubixvault/internal/snapshot"
@@ -155,6 +156,9 @@ func runServer(args []string) error {
 		"on SIGTERM, keep serving this long (after an HA step-down) before closing listeners, so a load balancer stops routing here first")
 	rateLimit := fs.Float64("rate-limit", 0, "per-client API requests/second (0 disables rate limiting)")
 	rateBurst := fs.Float64("rate-limit-burst", 0, "rate-limit burst size; defaults to -rate-limit when unset")
+	lockoutThreshold := fs.Int("login-lockout-threshold", lockout.Default().Threshold, "wrong passwords in a row that lock a userpass or LDAP account (0 disables)")
+	lockoutDuration := fs.Duration("login-lockout-duration", lockout.Default().Duration, "how long an account stays locked")
+	lockoutReset := fs.Duration("login-lockout-reset", lockout.Default().Reset, "how long after the last wrong password the count starts over")
 	rateTrustFwd := fs.Bool("rate-limit-trust-forwarded", false,
 		"key rate limits by the last X-Forwarded-For address, the one your proxy adds (enable only if clients cannot bypass the proxy)")
 	logTLSAborts := fs.Bool("log-tls-handshake-aborts", false,
@@ -337,6 +341,11 @@ func runServer(args []string) error {
 		defer func() { _ = broker.Close() }()
 		opts = append(opts, api.WithAudit(broker))
 	}
+
+	if *lockoutThreshold < 0 || *lockoutDuration <= 0 || *lockoutReset <= 0 {
+		return errors.New("-login-lockout-threshold must not be negative, and the lockout durations must be positive")
+	}
+	opts = append(opts, api.WithLoginLockout(lockout.Config{Threshold: *lockoutThreshold, Duration: *lockoutDuration, Reset: *lockoutReset}))
 
 	var limiter *ratelimit.Limiter
 	if *rateLimit > 0 {

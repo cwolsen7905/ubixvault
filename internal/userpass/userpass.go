@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cwolsen7905/ubixvault/internal/lockout"
 	"github.com/cwolsen7905/ubixvault/internal/storage"
 	"github.com/cwolsen7905/ubixvault/internal/token"
 )
@@ -70,6 +71,7 @@ type Method struct {
 	store  Storage
 	tokens *token.Store
 	prefix string
+	guard  *lockout.Guard // nil: no lockout
 
 	writeMu sync.Mutex // serializes user writes, so UpdateUser is atomic
 }
@@ -78,6 +80,9 @@ type Method struct {
 func New(store Storage, tokens *token.Store, prefix string) *Method {
 	return &Method{store: store, tokens: tokens, prefix: strings.Trim(prefix, "/")}
 }
+
+// SetLockout has g count wrong passwords and refuse logins to a locked user.
+func (m *Method) SetLockout(g *lockout.Guard) { m.guard = g }
 
 func (m *Method) userKey(name string) string { return m.prefix + "/user/" + name }
 
@@ -199,10 +204,16 @@ func (m *Method) DeleteUser(ctx context.Context, username string) error {
 // policies. Unknown users and wrong passwords both return [ErrDenied], and an
 // unknown user still runs a hash to equalize timing (no account enumeration).
 func (m *Method) Login(ctx context.Context, username, password string) (*token.Token, error) {
+	// A name with no user is counted like any other, so a lock says nothing about
+	// which users exist.
+	if !m.guard.Allowed("userpass", username) {
+		return nil, ErrDenied
+	}
 	u, err := m.load(ctx, username)
 	if errors.Is(err, ErrUserNotFound) {
 		// Spend comparable time so a missing user is indistinguishable by timing.
 		_, _ = derive(password, make([]byte, saltSize), iterations)
+		m.guard.Failed("userpass", username)
 		return nil, ErrDenied
 	}
 	if err != nil {
@@ -213,7 +224,11 @@ func (m *Method) Login(ctx context.Context, username, password string) (*token.T
 		return nil, err
 	}
 	if subtle.ConstantTimeCompare(got, u.Hash) != 1 {
+		m.guard.Failed("userpass", username)
 		return nil, ErrDenied
+	}
+	if !m.guard.Succeeded("userpass", username) {
+		return nil, ErrDenied // locked while the password was being checked
 	}
 	if u.TokenTTL > 0 {
 		return m.tokens.CreateForLogin(ctx, u.Policies, u.TokenTTL, u.MaxTTL, "userpass", username, nil)

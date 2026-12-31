@@ -679,6 +679,14 @@ A count that climbs with request volume means a client is logging in per request
   `systemctl kill -s HUP ubixvault`, without `copytruncate`).
 - To act on an entry, take the `accessor` under `auth` (who asked) or `issued` (the
   token a login gave out) and [revoke it](#10-client-token-hygiene).
+- **Login lockout** is on: 5 wrong passwords in a row lock that userpass or LDAP
+  account for 15 minutes (`-login-lockout-threshold`, `-login-lockout-duration`,
+  `-login-lockout-reset`; chart: `loginLockout`). A locked login gets the same answer
+  as a wrong password; the server log and `ubixvault_login_lockouts_total` show it.
+  List locked accounts with `GET sys/locked-users` and unlock one with
+  `POST sys/locked-users/<userpass|ldap>/unlock/<name>`, the name as listed (for LDAP
+  the user's DN). Someone who knows a username can keep that account locked, so keep
+  another way in, such as a token, for administrators.
 - Consider **rate limiting** (`-rate-limit <req/s>`) to blunt brute-force against
   unseal shares and tokens. Behind a proxy, add `-rate-limit-trust-forwarded`
   (chart: `rateLimit.trustForwarded`) so limits key on the real client rather

@@ -26,6 +26,7 @@ import (
 	"github.com/cwolsen7905/ubixvault/internal/kubeauth"
 	"github.com/cwolsen7905/ubixvault/internal/kv"
 	"github.com/cwolsen7905/ubixvault/internal/ldapauth"
+	"github.com/cwolsen7905/ubixvault/internal/lockout"
 	"github.com/cwolsen7905/ubixvault/internal/metrics"
 	"github.com/cwolsen7905/ubixvault/internal/pki"
 	"github.com/cwolsen7905/ubixvault/internal/policy"
@@ -73,6 +74,7 @@ type Handler struct {
 	auditKeySet    bool          // the barrier's audit HMAC key is installed in audit
 	signInCache    uiMountsCache // the console's sign-in methods, cached briefly
 	metrics        *metrics.Metrics
+	lockout        *lockout.Guard // wrong passwords per account, for userpass and LDAP
 	quotas         *quota.Manager // rate-limit quotas incl. the default (always non-nil)
 	trustForwarded bool           // key rate limits by X-Forwarded-For
 	raft           *RaftOptions   // sys/storage/raft/*; nil unless -storage raft
@@ -94,6 +96,11 @@ func WithAudit(b *audit.Broker) Option {
 // standby answers them 503.
 func WithForwarder(f http.Handler) Option {
 	return func(h *Handler) { h.forward = f }
+}
+
+// WithLoginLockout replaces the default login lockout settings.
+func WithLoginLockout(cfg lockout.Config) Option {
+	return func(h *Handler) { h.lockout.Configure(cfg) }
 }
 
 // WithVersion sets the build version reported by the health endpoint.
@@ -147,6 +154,12 @@ func NewHandler(c *core.Core, opts ...Option) *Handler {
 		startTime:  time.Now().UTC(),
 	}
 	// Quota manager reports denials to the metrics registry created above.
+	h.lockout = lockout.New(lockout.Default(), func(method, name string) {
+		h.metrics.ObserveLockout(method)
+		log.Printf("login lockout: %s account %q locked after repeated wrong passwords", method, name) //nolint:gosec // G706: %q escapes the name
+	})
+	h.userpass.SetLockout(h.lockout)
+	h.ldap.SetLockout(h.lockout)
 	h.quotas = quota.New(c.Barrier(), h.metrics.ObserveQuotaExceeded)
 	// Route auth-method logins through the identity resolver so their tokens carry
 	// an entity (auto-created on first login) and pick up the entity's policies.
@@ -245,6 +258,9 @@ func NewHandler(c *core.Core, opts ...Option) *Handler {
 	mux.HandleFunc("GET /v1/sys/quotas/rate-limit/{name}", h.authenticate(h.quotaRead))
 	mux.HandleFunc("DELETE /v1/sys/quotas/rate-limit/{name}", h.authenticate(h.quotaDelete))
 	mux.HandleFunc("LIST /v1/sys/quotas/rate-limit", h.authenticate(h.quotaList))
+	// Accounts locked after repeated wrong passwords.
+	mux.HandleFunc("GET /v1/sys/locked-users", h.authenticate(h.lockedUsers))
+	handleWrite(mux, "/v1/sys/locked-users/{method}/unlock/{name}", h.authenticate(h.unlockUser))
 	mux.HandleFunc("GET /v1/sys/quotas/config", h.authenticate(h.quotaConfigRead))
 	handleWrite(mux, "/v1/sys/quotas/config", h.authenticate(h.quotaConfigWrite))
 	handleWrite(mux, "/v1/sys/quotas/lease-count/{name}", h.authenticate(h.leaseQuotaWrite))

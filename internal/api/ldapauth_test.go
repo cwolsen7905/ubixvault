@@ -16,6 +16,7 @@ import (
 
 	"github.com/cwolsen7905/ubixvault/internal/core"
 	"github.com/cwolsen7905/ubixvault/internal/ldapauth"
+	"github.com/cwolsen7905/ubixvault/internal/lockout"
 	"github.com/cwolsen7905/ubixvault/internal/storage"
 )
 
@@ -26,7 +27,7 @@ type fakeLDAP struct {
 	groups   []string
 }
 
-func (f fakeLDAP) Authenticate(_ context.Context, _ *ldapauth.Config, _ string, password string) ([]string, error) {
+func (f fakeLDAP) Authenticate(_ context.Context, _ *ldapauth.Config, _ *lockout.Guard, _ string, password string) ([]string, error) {
 	if password != f.password {
 		return nil, ldapauth.ErrDenied
 	}
