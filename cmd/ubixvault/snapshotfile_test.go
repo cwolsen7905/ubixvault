@@ -97,3 +97,29 @@ func TestSnapshotHistory(t *testing.T) {
 		t.Fatalf("files:\n got %s\nwant %s", got, want)
 	}
 }
+
+func TestPartialsOfKilledRunsAreRemoved(t *testing.T) {
+	for _, keep := range []int{0, 2} {
+		dir, now := t.TempDir(), time.Now()
+		for name, age := range map[string]time.Duration{
+			".v.snapshot.partial-1": 25 * time.Hour, // left behind
+			".v.snapshot.partial-2": time.Hour,      // may still be going
+			".w.snapshot.partial-3": 25 * time.Hour, // another vault's
+		} {
+			p := filepath.Join(dir, name)
+			if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := saveSnapshotFile(filepath.Join(dir, "v.snapshot"), keep, now, fetchText(goodSnapshot)); err != nil {
+			t.Fatal(err)
+		}
+		got := dirNames(t, dir)
+		if len(got) != 3 || got[0] != ".v.snapshot.partial-2" || got[1] != ".w.snapshot.partial-3" {
+			t.Fatalf("keep %d: files = %v", keep, got)
+		}
+	}
+}
