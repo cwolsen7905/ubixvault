@@ -114,9 +114,10 @@ func WithRateLimit(l *ratelimit.Limiter) Option {
 	return func(h *Handler) { h.quotas.SetDefaultLimiter(l) }
 }
 
-// WithTrustForwardedFor keys rate limits by the leftmost X-Forwarded-For entry
-// instead of the direct peer. Enable only behind a trusted proxy, since clients
-// can otherwise spoof the header to evade limits.
+// WithTrustForwardedFor keys rate limits by the last X-Forwarded-For entry, the
+// one the proxy in front of the vault added, instead of the direct peer. Enable it
+// only when every client comes through that proxy: one that reaches the vault
+// directly can write the header itself.
 func WithTrustForwardedFor() Option {
 	return func(h *Handler) { h.trustForwarded = true }
 }

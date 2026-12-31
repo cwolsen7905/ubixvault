@@ -277,8 +277,10 @@ backup:
 # --- Rate limiting ---------------------------------------------------------
 # Per-client API request throttling (in-house token bucket). Health, metrics,
 # and the console are exempt. Off by default. Behind an ingress, keep
-# trustForwarded on so limits key on the real client (X-Forwarded-For), not the
-# ingress IP (which would throttle all clients together).
+# trustForwarded on so limits key on the real client (the last
+# X-Forwarded-For address, which the ingress adds), not the ingress IP (which would
+# throttle all clients together). Pods that reach the Service directly can write that
+# header themselves; a NetworkPolicy closes that.
 rateLimit:
   enabled: false
   perSecond: 20
