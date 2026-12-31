@@ -98,6 +98,11 @@ func WithForwarder(f http.Handler) Option {
 	return func(h *Handler) { h.forward = f }
 }
 
+// WithLoginLockout replaces the default login lockout settings.
+func WithLoginLockout(cfg lockout.Config) Option {
+	return func(h *Handler) { h.lockout.Configure(cfg) }
+}
+
 // WithVersion sets the build version reported by the health endpoint.
 func WithVersion(v string) Option {
 	return func(h *Handler) { h.version = v }
@@ -114,11 +119,6 @@ func WithGauge(name, help string, fn func() float64) Option {
 // overrides this once the vault is unsealed.
 func WithRateLimit(l *ratelimit.Limiter) Option {
 	return func(h *Handler) { h.quotas.SetDefaultLimiter(l) }
-}
-
-// WithLoginLockout replaces the default login lockout settings.
-func WithLoginLockout(cfg lockout.Config) Option {
-	return func(h *Handler) { h.lockout.Configure(cfg) }
 }
 
 // WithTrustForwardedFor keys rate limits by the leftmost X-Forwarded-For entry
