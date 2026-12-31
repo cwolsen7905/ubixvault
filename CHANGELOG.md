@@ -6,6 +6,16 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Login lockout, on by default** (ADR D-028). Five wrong passwords in a row lock that
+  userpass or LDAP account for 15 minutes, as in Vault. Change it with
+  `-login-lockout-threshold` (0 turns it off), `-login-lockout-duration` and
+  `-login-lockout-reset`, or `loginLockout` in the chart. `GET sys/locked-users` lists
+  locked accounts, `POST sys/locked-users/<method>/unlock/<name>` unlocks one, and
+  `ubixvault_login_lockouts_total` counts them. **An application that keeps retrying an
+  old password will now lock its account.**
+
 ## [1.11.0] - 2026-12-31
 
 > Safe writes, revocation and audit: check-and-set is enforced, any token can be

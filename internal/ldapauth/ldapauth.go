@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cwolsen7905/ubixvault/internal/lockout"
 	"github.com/cwolsen7905/ubixvault/internal/storage"
 	"github.com/cwolsen7905/ubixvault/internal/token"
 )
@@ -67,8 +68,12 @@ type Config struct {
 // groups. It is the single seam that touches the LDAP library, so the method is
 // testable without a directory. A wrong username/password must return
 // [ErrDenied]; connection failures return a wrapped error.
+//
+// It asks guard before trying the password and tells it the outcome, naming the
+// user by the DN the directory returned: a directory takes many spellings of a login
+// name for the same user, and counting by spelling would give each its own guesses.
 type Connector interface {
-	Authenticate(ctx context.Context, cfg *Config, username, password string) (groups []string, err error)
+	Authenticate(ctx context.Context, cfg *Config, guard *lockout.Guard, username, password string) (groups []string, err error)
 }
 
 // Storage is the subset of a backend the method needs.
@@ -85,6 +90,7 @@ type Method struct {
 	tokens *token.Store
 	prefix string
 	conn   Connector
+	guard  *lockout.Guard // nil: no lockout
 }
 
 // New returns a method storing under prefix (e.g. "auth/ldap") that talks to a
@@ -97,6 +103,9 @@ func New(store Storage, tokens *token.Store, prefix string) *Method {
 func NewWithConnector(store Storage, tokens *token.Store, prefix string, conn Connector) *Method {
 	return &Method{store: store, tokens: tokens, prefix: strings.Trim(prefix, "/"), conn: conn}
 }
+
+// SetLockout has g count wrong passwords and refuse logins to a locked user.
+func (m *Method) SetLockout(g *lockout.Guard) { m.guard = g }
 
 func (m *Method) configKey() string           { return m.prefix + "/config" }
 func (m *Method) groupKey(name string) string { return m.prefix + "/groups/" + name }
@@ -212,7 +221,7 @@ func (m *Method) Login(ctx context.Context, username, password string) (*token.T
 		return nil, ErrDenied
 	}
 
-	groups, err := m.conn.Authenticate(ctx, cfg, username, password)
+	groups, err := m.conn.Authenticate(ctx, cfg, m.guard, username, password)
 	if err != nil {
 		return nil, err
 	}

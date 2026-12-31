@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/cwolsen7905/ubixvault/internal/lockout"
 )
 
 // realConnector is the production [Connector], adapting go-ldap/ldap/v3. It is
@@ -19,13 +21,22 @@ import (
 // real directory, not in unit tests.
 type realConnector struct{}
 
-func (realConnector) Authenticate(_ context.Context, cfg *Config, username, password string) ([]string, error) {
+func (realConnector) Authenticate(_ context.Context, cfg *Config, guard *lockout.Guard, username, password string) ([]string, error) {
 	l, err := dial(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("ldapauth: connect: %w", err)
 	}
 	defer func() { _ = l.Close() }()
+	return authenticate(l, cfg, guard, username, password)
+}
 
+// ldapClient is what a login needs from a directory connection.
+type ldapClient interface {
+	Bind(username, password string) error
+	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
+}
+
+func authenticate(l ldapClient, cfg *Config, guard *lockout.Guard, username, password string) ([]string, error) {
 	// Bind as the service account (or anonymously) to search for the user.
 	if cfg.BindDN != "" {
 		if err := l.Bind(cfg.BindDN, cfg.BindPassword); err != nil {
@@ -51,8 +62,18 @@ func (realConnector) Authenticate(_ context.Context, cfg *Config, username, pass
 	userDN := sr.Entries[0].DN
 
 	// Verify the password by binding as the user.
-	if err := l.Bind(userDN, password); err != nil {
+	if !guard.Allowed("ldap", userDN) {
 		return nil, ErrDenied
+	}
+	if err := l.Bind(userDN, password); err != nil {
+		// Only a wrong password counts: an outage must not lock everyone out.
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+			guard.Failed("ldap", userDN)
+		}
+		return nil, ErrDenied
+	}
+	if !guard.Succeeded("ldap", userDN) {
+		return nil, ErrDenied // locked while the password was being checked
 	}
 
 	if cfg.GroupDN == "" {
@@ -68,7 +89,7 @@ func (realConnector) Authenticate(_ context.Context, cfg *Config, username, pass
 	return searchGroups(l, cfg, userDN, username)
 }
 
-func searchGroups(l *ldap.Conn, cfg *Config, userDN, username string) ([]string, error) {
+func searchGroups(l ldapClient, cfg *Config, userDN, username string) ([]string, error) {
 	groupAttr := cfg.GroupAttr
 	if groupAttr == "" {
 		groupAttr = "cn"

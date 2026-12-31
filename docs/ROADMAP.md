@@ -64,8 +64,7 @@ are the plan, not a promise.
 - [ ] **Barrier key rotation** (`sys/rotate`). Rekey changes the unseal shares only; the
       key that encrypts the data never changes. Needs a keyring with several key terms,
       so a design note + ADR first.
-- [ ] **Login lockout** for userpass and LDAP. Today only the per-IP rate limit slows
-      password guessing.
+- [x] **Login lockout** for userpass and LDAP (ADR D-028).
 - [ ] **Login MFA** (TOTP first), which control groups build on.
 
 **After that**

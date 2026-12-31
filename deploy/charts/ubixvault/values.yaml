@@ -285,6 +285,14 @@ rateLimit:
   burst: 40
   trustForwarded: true
 
+# --- Login lockout ---------------------------------------------------------
+# Several wrong passwords in a row lock that userpass or LDAP account for a while.
+# On by default in the server; set only what you want to change. threshold: 0 is off.
+loginLockout: {}
+  # threshold: 5
+  # duration: 15m
+  # resetAfter: 15m
+
 # --- Kubernetes auth method ------------------------------------------------
 # The vault validates pod ServiceAccount tokens via the TokenReview API, which
 # requires the vault's own ServiceAccount to be bound to system:auth-delegator.

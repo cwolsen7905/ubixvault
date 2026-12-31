@@ -22,6 +22,7 @@ type Metrics struct {
 	requests      map[int]uint64    // HTTP requests by status code
 	quotaExceeded map[string]uint64 // rate-limit quota denials by quota name
 	auditFailures map[string]uint64 // entries an audit device could not record, by device
+	lockouts      map[string]uint64 // accounts locked after wrong passwords, by auth method
 	gauges        []gauge           // gathered at scrape time, in registration order
 }
 
@@ -34,7 +35,7 @@ type gauge struct {
 
 // New returns an empty registry.
 func New() *Metrics {
-	return &Metrics{requests: make(map[int]uint64), quotaExceeded: make(map[string]uint64), auditFailures: make(map[string]uint64)}
+	return &Metrics{requests: make(map[int]uint64), quotaExceeded: make(map[string]uint64), auditFailures: make(map[string]uint64), lockouts: make(map[string]uint64)}
 }
 
 // RegisterGauge adds a gauge whose value is read from fn each time metrics are
@@ -57,6 +58,13 @@ func (m *Metrics) ObserveRequest(code int) {
 func (m *Metrics) ObserveQuotaExceeded(name string) {
 	m.mu.Lock()
 	m.quotaExceeded[name]++
+	m.mu.Unlock()
+}
+
+// ObserveLockout records one account locked after repeated wrong passwords.
+func (m *Metrics) ObserveLockout(method string) {
+	m.mu.Lock()
+	m.lockouts[method]++
 	m.mu.Unlock()
 }
 
@@ -118,6 +126,20 @@ func (m *Metrics) WriteProm(w io.Writer) {
 		sort.Strings(devices)
 		for _, d := range devices {
 			_, _ = fmt.Fprintf(w, "%s{device=\"%s\"} %d\n", name, escapeLabelValue(d), m.auditFailures[d])
+		}
+	}
+
+	if len(m.lockouts) > 0 {
+		const name = "ubixvault_login_lockouts_total"
+		_, _ = fmt.Fprintf(w, "# HELP %s Total accounts locked after repeated wrong passwords, by auth method.\n", name)
+		_, _ = fmt.Fprintf(w, "# TYPE %s counter\n", name)
+		methods := make([]string, 0, len(m.lockouts))
+		for k := range m.lockouts {
+			methods = append(methods, k)
+		}
+		sort.Strings(methods)
+		for _, k := range methods {
+			_, _ = fmt.Fprintf(w, "%s{method=\"%s\"} %d\n", name, escapeLabelValue(k), m.lockouts[k])
 		}
 	}
 }

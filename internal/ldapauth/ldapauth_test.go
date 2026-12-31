@@ -7,6 +7,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/cwolsen7905/ubixvault/internal/lockout"
 	"github.com/cwolsen7905/ubixvault/internal/storage"
 	"github.com/cwolsen7905/ubixvault/internal/token"
 )
@@ -19,7 +20,7 @@ type fakeConnector struct {
 	err      error // if set, Authenticate returns it (connection failure)
 }
 
-func (f fakeConnector) Authenticate(_ context.Context, _ *Config, username, password string) ([]string, error) {
+func (f fakeConnector) Authenticate(_ context.Context, _ *Config, _ *lockout.Guard, username, password string) ([]string, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

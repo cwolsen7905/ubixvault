@@ -123,6 +123,20 @@ spec:
             {{- if .Values.audit.stdout }}
             - -audit-stdout
             {{- end }}
+            {{- with .Values.loginLockout }}
+            {{- if hasKey . "threshold" }}
+            - -login-lockout-threshold
+            - {{ .threshold | quote }}
+            {{- end }}
+            {{- with .duration }}
+            - -login-lockout-duration
+            - {{ . | quote }}
+            {{- end }}
+            {{- with .resetAfter }}
+            - -login-lockout-reset
+            - {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.rateLimit.enabled }}
             - -rate-limit
             - {{ .Values.rateLimit.perSecond | quote }}

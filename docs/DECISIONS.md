@@ -828,3 +828,30 @@ decision about that.
 The first failure and the recovery are in the server log, and each is counted in
 `ubixvault_audit_failures_total`. Policies are the token's own; those its entity
 adds are not listed. Standard output blocks if nothing reads it.
+
+## D-028 — Wrong passwords lock the account, on by default
+
+**Status:** Proposed · 2026-12-31
+
+**Decision:** five wrong passwords in a row lock a userpass or LDAP account for 15
+minutes, Vault's defaults. The count is kept in memory on the active replica. LDAP
+users are counted by the DN the directory returns.
+
+**Why:** the rate limit counts per client address, so it does not slow someone with
+many addresses, and it is off by default. The count has to be per account.
+
+**How:** the account is checked before the password, and again after a right one:
+guesses sent at once all pass the first check, so without the second the right guess
+could get through a locked account. A locked login gets the same answer as a wrong
+password, and names with no user lock too, so a lock does not reveal who exists. The
+number of accounts tracked is bounded, since names come from the caller.
+
+**Options rejected:** *Counting in storage*: a write for every wrong password, from
+callers who have not signed in. *Counting LDAP by login name*: a directory accepts many
+spellings of one name, and each would get its own five guesses. *Longer and longer
+waits instead of a lock*: differs from Vault for little gain. *AppRole*, which Vault
+includes: a secret ID is random and too long to guess.
+
+**Trade-off / follow-up:** anyone who knows a username can keep it locked. An
+administrator can unlock it, and should have another way in. A restart or failover
+forgets the counts, which gives a guesser another five tries.
