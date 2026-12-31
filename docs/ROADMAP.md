@@ -1,7 +1,7 @@
 # uBixVault — Roadmap
 
-> **Status:** Active · Last updated 2026-09-17 · Current release **`v1.0.0`**
-> (shipped — the official 1.0). The external security review is an assurance
+> **Status:** Active · Last updated 2026-12-31 · Current release **`v1.10.0`**.
+> What comes next is under [Next](#next--the-order-of-work). The external security review is an assurance
 > milestone, **not** a version gate, and does **not** hold back v1 or later
 > releases (see `docs/VERSIONING.md`).
 
@@ -45,7 +45,67 @@ onto it:
 
 ---
 
-## Where it is now (through `v0.2.0-beta.10`)
+## Next — the order of work
+
+Set 2026-12-31 from a read of the code at `v1.10.0`. The goal is still to close the gap
+to Vault Enterprise, but operational security comes first: several things below are in
+Vault's free tier, and an outside reviewer would find them on day one. Version numbers
+are the plan, not a promise.
+
+### 1. Operational security — before new Enterprise features
+
+**1.11 — safe writes, revocation, audit**
+- [ ] **KV check-and-set.** `options.cas` is accepted and ignored, so a client that asks
+      not to overwrite a newer version overwrites it anyway. Later: `cas_required`.
+- [ ] **Token accessors and admin revocation.** Only `revoke-self` exists: an operator
+      cannot revoke a leaked token without holding it. Add accessors, `auth/token/revoke`,
+      `revoke-accessor` and `lookup-accessor`.
+- [ ] **Audit that names who.** Entries carry a token HMAC but no user, entity, policies
+      or request ID. Add those, reopen the file on `SIGHUP` so it can be rotated, and add
+      a second device type (syslog or socket).
+
+**1.12 — keys and sign-in**
+- [ ] **Barrier key rotation** (`sys/rotate`). Rekey changes the unseal shares only; the
+      key that encrypts the data never changes. Needs a keyring with several key terms,
+      so a design note + ADR first.
+- [ ] **Login lockout** for userpass and LDAP. Today only the per-IP rate limit slows
+      password guessing.
+- [ ] **Login MFA** (TOTP first), which control groups build on.
+
+**After that**
+- [ ] **PKI revocation** — `pki/revoke`, a CRL, then OCSP and intermediate CAs.
+
+### 2. Finish what is started
+
+- [ ] **Raft soak, then drop "experimental"** (below). First make the nightly
+      Jepsen-lite checker decide nearly all of its windows: it reports "no violation"
+      without deciding many of them.
+- [ ] **Backups** — timestamped history, retention, object-storage upload, and an
+      automated restore test.
+
+### 3. Groundwork and everyday gaps
+
+- [ ] **Configurable mounts.** Engines sit at fixed paths, so there can be only one KV or
+      one PKI. Namespaces need this first.
+- [ ] **Database engine** — PostgreSQL, static roles, root credential rotation.
+
+### 4. Enterprise features, in order
+
+1. **Namespaces**, after configurable mounts.
+2. **Control groups**, after login MFA.
+3. **Disaster-recovery replication**, then standbys that answer reads.
+4. **FIPS mode.** Go has shipped its own FIPS 140-3 module since 1.24, which may make this
+   far smaller than first thought. Check the module's validation status, and which of our
+   algorithms and dependencies it covers, before committing.
+5. **Transform, Sentinel-style policies, managed keys, key management, KMIP** — when
+   someone needs them.
+
+The **external security review** runs beside all of this. The best time for it is after
+part 1, so it is not spent on gaps already known.
+
+---
+
+## What shipped before 1.0 (through `v0.2.0-beta.10`)
 
 Core — complete, tested, documented:
 
@@ -157,20 +217,9 @@ it gates future releases — the external review is a separate *assurance* miles
 never a version gate. These are undertaken as they earn their place, never at the
 expense of the finished core, and each larger item gets its own design note + ADR
 first (as the SQL backend and the KMS seal did), with any new dependency recorded
-there. Rough priority: Community-parity gaps (small, quick wins) interleaved with
-the Enterprise push below.
+there.
 
-**Enterprise push — suggested build order** (each design-note + ADR first; revisit
-as we learn): **1.** Resource quotas (self-contained, extends the existing rate
-limiter — a good first Enterprise slice). **2.** Namespaces (foundational — quotas,
-policy scoping, and replication all key off it). **3.** Policy-as-code / ABAC
-(Sentinel-style). **4.** Control Groups (M-of-N approval, step-up MFA). **5.**
-Transform engine (tokenization / FPE / masking). **6.** Managed Keys + Key
-Management engine (cloud-KMS offload). **7.** KMIP server engine. **8.** Replication
-(performance / DR / standbys — largest). **9.** FIPS 140-3 compliance builds (gated
-on a validated crypto module — hardest for a stdlib-only tree). Seal-wrap of
-individual entries and object-storage snapshot upload fold in alongside as the two
-partial analogs are completed.
+The order of work is under [Next](#next--the-order-of-work); this section is the full list.
 
 ### Toward Vault Community parity (free-tier gaps)
 - [x] **HA: active/standby replicas** (1.2) — multiple replicas over the MySQL backend, one active holding a fenced lock, standbys forwarding and taking over on drain or failure (Vault Community HA). Design: [`docs/design/ha-active-standby.md`](design/ha-active-standby.md) · ADR D-021.
