@@ -130,6 +130,7 @@ func (h *Handler) k8sLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"auth": map[string]any{
 			"client_token": tok.ID,
+			"accessor":     tok.Accessor(),
 			"policies":     tok.Policies,
 		},
 	})

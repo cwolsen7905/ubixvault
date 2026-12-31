@@ -257,6 +257,12 @@ func NewHandler(c *core.Core, opts ...Option) *Handler {
 	mux.HandleFunc("GET /v1/auth/token/lookup-self", h.authenticate(h.lookupSelf))
 	handleWrite(mux, "/v1/auth/token/renew-self", h.authenticate(h.renewSelf))
 	handleWrite(mux, "/v1/auth/token/revoke-self", h.authenticate(h.tokenRevokeSelf))
+	// Acting on other tokens, by value or accessor: needs an ACL grant (token.go).
+	handleWrite(mux, "/v1/auth/token/lookup", h.authenticate(h.tokenLookup))
+	handleWrite(mux, "/v1/auth/token/lookup-accessor", h.authenticate(h.tokenLookupAccessor))
+	handleWrite(mux, "/v1/auth/token/revoke", h.authenticate(h.tokenRevoke))
+	handleWrite(mux, "/v1/auth/token/revoke-accessor", h.authenticate(h.tokenRevokeAccessor))
+	mux.HandleFunc("LIST /v1/auth/token/accessors", h.authenticate(h.tokenListAccessors))
 
 	// Response wrapping: wrap a payload in a single-use, TTL'd token, and unwrap
 	// it exactly once. Both require a token; the wrapping token is passed in the

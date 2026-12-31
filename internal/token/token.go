@@ -92,6 +92,11 @@ type Token struct {
 	ParentHash string `json:"parent,omitempty"`
 }
 
+// Accessor returns the token's accessor: an ID that lets an operator look the token
+// up or revoke it, but cannot be used as the token or turned back into it. It is
+// the hash the record is stored under, so every token has one (ADR D-026).
+func (t *Token) Accessor() string { return hashID(t.ID) }
+
 // IsOrphan reports whether the token has no parent.
 func (t *Token) IsOrphan() bool { return t.ParentHash == "" }
 
@@ -387,7 +392,38 @@ func (st *Store) createWithEntityBounded(ctx context.Context, policies []string,
 // Lookup returns the token with the given id. It returns [ErrTokenNotFound] if
 // absent and [ErrTokenExpired] if it has expired (deleting the expired record).
 func (st *Store) Lookup(ctx context.Context, id string) (*Token, error) {
-	entry, err := st.store.Get(ctx, storeKey(id))
+	return st.lookupHash(ctx, hashID(id))
+}
+
+// LookupAccessor is Lookup by accessor (see [Token.Accessor]).
+func (st *Store) LookupAccessor(ctx context.Context, accessor string) (*Token, error) {
+	if !validAccessor(accessor) {
+		return nil, ErrTokenNotFound
+	}
+	return st.lookupHash(ctx, accessor)
+}
+
+// ListAccessors returns the accessor of every stored token, including expired
+// ones the sweeper has not removed yet.
+func (st *Store) ListAccessors(ctx context.Context) ([]string, error) {
+	names, err := st.store.List(ctx, storePrefix)
+	if err != nil {
+		return nil, fmt.Errorf("token: list: %w", err)
+	}
+	return names, nil
+}
+
+// validAccessor reports whether s has the form of an accessor. An accessor comes
+// from a request and becomes part of a storage key, so nothing else may pass.
+func validAccessor(s string) bool {
+	if len(s) != hex.EncodedLen(sha256.Size) {
+		return false
+	}
+	return strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func (st *Store) lookupHash(ctx context.Context, hash string) (*Token, error) {
+	entry, err := st.store.Get(ctx, storePrefix+hash)
 	if err != nil {
 		return nil, fmt.Errorf("token: lookup: %w", err)
 	}
@@ -505,6 +541,30 @@ func (st *Store) Revoke(ctx context.Context, id string) error {
 // returns how many tokens were revoked. A token already gone is not an error.
 func (st *Store) RevokeTree(ctx context.Context, id string, cleanup func(ctx context.Context, id string) error) (int, error) {
 	return st.revokeTree(ctx, id, hashID(id), cleanup, 0)
+}
+
+// RevokeAccessor is RevokeTree by accessor (see [Token.Accessor]). Unlike it, it
+// returns [ErrTokenNotFound] when there was nothing to revoke: a mistyped accessor
+// must not look like a token that is now dead. An expired token is revoked too.
+func (st *Store) RevokeAccessor(ctx context.Context, accessor string, cleanup func(ctx context.Context, id string) error) (int, error) {
+	if !validAccessor(accessor) {
+		return 0, ErrTokenNotFound
+	}
+	entry, err := st.store.Get(ctx, storePrefix+accessor)
+	if err != nil {
+		return 0, fmt.Errorf("token: read: %w", err)
+	}
+	var t Token // stays empty if the record is gone; its children may not be
+	if entry != nil {
+		if err := json.Unmarshal(entry.Value, &t); err != nil {
+			return 0, fmt.Errorf("token: unmarshal: %w", err)
+		}
+	}
+	n, err := st.revokeTree(ctx, t.ID, accessor, cleanup, 0)
+	if err == nil && n == 0 {
+		return 0, ErrTokenNotFound
+	}
+	return n, err
 }
 
 // maxTreeDepth bounds the recursion; child chains are one parent deep per

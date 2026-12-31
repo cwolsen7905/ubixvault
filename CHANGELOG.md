@@ -6,6 +6,17 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Revoke or look up a token without having it** (ADR D-026). Every token has an
+  `accessor`, shown at login and lookup, that identifies it but cannot be used as
+  it; tokens issued by earlier versions have one too. New, as in Vault:
+  `auth/token/lookup`, `lookup-accessor`, `revoke`, `revoke-accessor`, and
+  `LIST auth/token/accessors` (needs `sudo`). Revoking takes the token's children,
+  database leases and cubbyhole with it. **A policy that already grants `update` on
+  `auth/token/*` now allows revoking any token, root tokens included:** narrow it
+  if that is not intended.
+
 ### Security
 
 - **A revoked token stays revoked.** A renewal in progress while the token was
