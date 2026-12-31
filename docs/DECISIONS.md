@@ -794,3 +794,37 @@ raw database can list accessors. Using one still takes a token with the grant.
 Accessors are 64 hex characters, longer than Vault's. An unknown accessor answers
 404, never success, so a mistyped one is not taken for a dead token. Not added:
 `renew` and `renew-accessor` for other tokens, and `revoke-orphan`.
+
+## D-027 — Audit entries carry identity, and one working device is enough
+
+**Status:** Accepted · 2026-12-31 · ships in 1.11.0
+
+**Decision:** three things about the audit log.
+
+1. Each entry says who asked: the token's accessor, display name, entity ID and
+   policies, and a request ID shared by the request and response entries. A login
+   or `token/create` response also names the token it issued. The **accessor is
+   written readable**, not HMAC'd.
+2. A second device type writes the same JSON lines to standard output. The file
+   device reopens its path on `SIGHUP`.
+3. With several devices, a request is refused only if **none** records it.
+
+**Why:** the log held a token HMAC, which could group requests but not say whose
+they were. A readable accessor goes straight from a suspicious entry to
+`revoke-accessor`; using it needs a token with that grant, so a log reader gains
+nothing. Requiring every device made each one added another way to stop the vault.
+Standard output suits containers: no volume to fill or rotate.
+
+**How:** the caller's token is looked up once, before the request entry is written,
+and `authenticate` uses that answer, so auditing costs no extra read. A bad token
+is logged without an identity and then refused.
+
+**Options rejected:** *HMAC the accessor*, Vault's default: it needs a lookup
+endpoint to be useful. *Every device must succeed*, the rule until now. *Syslog or
+a TCP/UDP socket first*: remote delivery can block the vault, and needs its own
+decision about that.
+
+**Trade-off / follow-up:** a failing device has a gap in it while the other goes on.
+The first failure and the recovery are in the server log, and each is counted in
+`ubixvault_audit_failures_total`. Policies are the token's own; those its entity
+adds are not listed. Standard output blocks if nothing reads it.

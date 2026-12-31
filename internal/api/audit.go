@@ -10,6 +10,7 @@ import (
 
 	"github.com/cwolsen7905/ubixvault/internal/audit"
 	"github.com/cwolsen7905/ubixvault/internal/storage"
+	"github.com/cwolsen7905/ubixvault/internal/token"
 )
 
 // auditHMACKeyPath is where the audit token-HMAC key lives in the barrier. One
@@ -77,6 +78,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Path:        apiPath(r),
 		ClientToken: r.Header.Get(tokenHeader),
 		RemoteAddr:  r.RemoteAddr,
+		RequestID:   newRequestID(),
 	}
 
 	// Once unsealed, entries must carry the vault's token HMAC; if it cannot be
@@ -87,6 +89,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// Look the token up now, so that the request entry can say who is asking;
+	// authenticate uses the same answer. A bad token is not an error here: the
+	// request is logged without an identity and then refused.
+	state := &auditState{}
+	if base.ClientToken != "" && !h.core.Barrier().Sealed() {
+		state.looked = true
+		state.tok, state.tokErr = h.tokens.Lookup(r.Context(), base.ClientToken)
+		if state.tokErr == nil {
+			base.Auth = auditIdentity(state.tok)
+		}
+	}
+	r = r.WithContext(context.WithValue(r.Context(), auditCtxKey, state))
 
 	req := base
 	if err := h.audit.LogRequest(r.Context(), &req); err != nil {
@@ -100,6 +115,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		resp := base
 		resp.StatusCode = rec.status
+		resp.Issued = state.issued
 		_ = h.audit.LogResponse(r.Context(), &resp)
 	}()
 	h.dispatch(rec, r)
@@ -117,6 +133,41 @@ func (h *Handler) dispatch(rec *statusRecorder, r *http.Request) {
 	}()
 	h.mux.ServeHTTP(rec, r)
 	done = true
+}
+
+// auditState carries what the audit entries need between ServeHTTP and the
+// handlers, for one request.
+type auditState struct {
+	looked bool // tok and tokErr hold the lookup of the caller's token
+	tok    *token.Token
+	tokErr error
+	issued *audit.Identity // the token this request created, if any
+}
+
+// auditFrom returns the request's audit state, or nil when auditing is off.
+func auditFrom(ctx context.Context) *auditState {
+	a, _ := ctx.Value(auditCtxKey).(*auditState)
+	return a
+}
+
+// auditIdentity is what the audit log says about a token: nothing that can be used
+// as a credential.
+func auditIdentity(tok *token.Token) *audit.Identity {
+	return &audit.Identity{
+		Accessor:    tok.Accessor(),
+		DisplayName: tok.DisplayName,
+		EntityID:    tok.EntityID,
+		Policies:    tok.Policies,
+	}
+}
+
+// newRequestID returns a random ID (a version 4 UUID) for a request.
+func newRequestID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // ensureAuditKey installs the barrier's audit HMAC key in the audit broker,

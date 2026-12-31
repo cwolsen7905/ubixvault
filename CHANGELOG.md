@@ -8,8 +8,16 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ### Added
 
-- **Backup history:** `operator snapshot save -keep N` and the chart's `backup.keep`
-  keep the newest N timestamped snapshots.
+- **Audit entries say who** (ADR D-027). Each has the token's `auth` (accessor,
+  display name, entity and policies) and a `request_id` that its request and
+  response share; a login or `token/create` response also has the `issued` token's.
+  Copy an accessor from the log into `auth/token/revoke-accessor` to kill that token.
+- **Audit to standard output:** `-audit-stdout`, chart `audit.stdout`. It needs no
+  volume, and may run beside the file.
+- **Audit log rotation:** the server reopens the `-audit-log` file on `SIGHUP`.
+- `ubixvault_audit_failures_total`, by device. Alert on it.
+- `display_name` on tokens: `userpass-alice` for a login, `token-<name>` for
+  `token/create`. Shown by lookup. Tokens from earlier versions have none.
 - **Revoke or look up a token without having it** (ADR D-026). Every token has an
   `accessor`, shown at login and lookup, that identifies it but cannot be used as
   it; tokens issued by earlier versions have one too. New, as in Vault:
@@ -18,6 +26,13 @@ All notable changes to uBixVault are documented here. The format is based on
   database leases and cubbyhole with it. **A policy that already grants `update` on
   `auth/token/*` now allows revoking any token, root tokens included:** narrow it
   if that is not intended.
+- **Backup history:** `operator snapshot save -keep N` and the chart's `backup.keep`
+  keep the newest N timestamped snapshots.
+
+### Changed
+
+- **With two audit devices, a request goes ahead if either records it,** as in Vault;
+  it is refused only if none does. With one device nothing changes.
 
 ### Security
 

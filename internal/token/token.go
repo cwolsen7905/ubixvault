@@ -90,6 +90,18 @@ type Token struct {
 	// logins, and tokens created by root or a sudo holder. Revoking a parent
 	// revokes its children (ADR D-022). Never the parent's raw ID.
 	ParentHash string `json:"parent,omitempty"`
+	// DisplayName says where the token came from, for people reading the audit
+	// log: "userpass-alice", "token-backup", "root". It grants nothing. Empty on
+	// tokens stored before it existed.
+	DisplayName string `json:"display_name,omitempty"`
+}
+
+// Option sets an optional property of a new token.
+type Option func(*Token)
+
+// WithDisplayName sets [Token.DisplayName].
+func WithDisplayName(name string) Option {
+	return func(t *Token) { t.DisplayName = name }
 }
 
 // Accessor returns the token's accessor: an ID that lets an operator look the token
@@ -209,33 +221,33 @@ func (st *Store) SetAliaser(a Aliaser) { st.aliaser = a }
 
 // CreateRoot creates a non-expiring token with the root policy.
 func (st *Store) CreateRoot(ctx context.Context) (*Token, error) {
-	return st.create(ctx, []string{RootPolicy}, time.Time{})
+	return st.create(ctx, []string{RootPolicy}, time.Time{}, WithDisplayName("root"))
 }
 
 // Create issues a token with the given policies and the default TTL.
-func (st *Store) Create(ctx context.Context, policies []string) (*Token, error) {
-	return st.create(ctx, policies, st.now().Add(DefaultTTL))
+func (st *Store) Create(ctx context.Context, policies []string, opts ...Option) (*Token, error) {
+	return st.create(ctx, policies, st.now().Add(DefaultTTL), opts...)
 }
 
 // CreateWithTTL issues a token that expires after ttl. A ttl <= 0 means the
 // token never expires.
-func (st *Store) CreateWithTTL(ctx context.Context, policies []string, ttl time.Duration) (*Token, error) {
+func (st *Store) CreateWithTTL(ctx context.Context, policies []string, ttl time.Duration, opts ...Option) (*Token, error) {
 	var expiresAt time.Time
 	if ttl > 0 {
 		expiresAt = st.now().Add(ttl)
 	}
-	return st.create(ctx, policies, expiresAt)
+	return st.create(ctx, policies, expiresAt, opts...)
 }
 
 // CreateCapped issues an orphan token that expires after ttl (the default TTL
 // when ttl <= 0) and whose expiry, renewals included, never passes now plus
 // explicitMax: Vault's explicit_max_ttl. explicitMax <= 0 means no cap beyond
 // the system maximum.
-func (st *Store) CreateCapped(ctx context.Context, policies []string, ttl, explicitMax time.Duration) (*Token, error) {
+func (st *Store) CreateCapped(ctx context.Context, policies []string, ttl, explicitMax time.Duration, opts ...Option) (*Token, error) {
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
-	return st.createWithEntityBounded(ctx, policies, st.now().Add(ttl), "", st.capAt(time.Time{}, explicitMax), "")
+	return st.createWithEntityBounded(ctx, policies, st.now().Add(ttl), "", st.capAt(time.Time{}, explicitMax), "", opts...)
 }
 
 // capAt returns the earlier of bound and now plus explicitMax, where a zero bound
@@ -256,7 +268,7 @@ func (st *Store) capAt(bound time.Time, explicitMax time.Duration) time.Time {
 // revoked when the parent is revoked or expires ([Store.RevokeTree]). It is how
 // a token without root or sudo creates tokens. It returns [ErrTokenNotFound] if
 // the parent has been revoked since the caller looked it up.
-func (st *Store) CreateChild(ctx context.Context, parent *Token, policies []string, ttl, explicitMax time.Duration) (*Token, error) {
+func (st *Store) CreateChild(ctx context.Context, parent *Token, policies []string, ttl, explicitMax time.Duration, opts ...Option) (*Token, error) {
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
@@ -271,7 +283,7 @@ func (st *Store) CreateChild(ctx context.Context, parent *Token, policies []stri
 	if entry == nil {
 		return nil, ErrTokenNotFound
 	}
-	t, err := st.createWithEntityBounded(ctx, policies, st.now().Add(ttl), "", st.capAt(st.MaxExpiry(parent), explicitMax), parentHash)
+	t, err := st.createWithEntityBounded(ctx, policies, st.now().Add(ttl), "", st.capAt(st.MaxExpiry(parent), explicitMax), parentHash, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +335,7 @@ func (st *Store) CreateForLogin(ctx context.Context, policies []string, ttl, max
 	if err != nil {
 		return nil, err
 	}
-	return st.createWithEntityBounded(ctx, policies, st.now().Add(ttl), entityID, bound, "") // logins are orphans
+	return st.createWithEntityBounded(ctx, policies, st.now().Add(ttl), entityID, bound, "", WithDisplayName(mountType+"-"+name)) // logins are orphans
 }
 
 // resolveEntity returns the identity entity for a login, or "" without an
@@ -353,18 +365,18 @@ func (st *Store) createAlias(ctx context.Context, policies []string, expiresAt t
 	return st.createWithEntity(ctx, policies, expiresAt, entityID)
 }
 
-func (st *Store) create(ctx context.Context, policies []string, expiresAt time.Time) (*Token, error) {
-	return st.createWithEntity(ctx, policies, expiresAt, "")
+func (st *Store) create(ctx context.Context, policies []string, expiresAt time.Time, opts ...Option) (*Token, error) {
+	return st.createWithEntity(ctx, policies, expiresAt, "", opts...)
 }
 
-func (st *Store) createWithEntity(ctx context.Context, policies []string, expiresAt time.Time, entityID string) (*Token, error) {
-	return st.createWithEntityBounded(ctx, policies, expiresAt, entityID, time.Time{}, "")
+func (st *Store) createWithEntity(ctx context.Context, policies []string, expiresAt time.Time, entityID string, opts ...Option) (*Token, error) {
+	return st.createWithEntityBounded(ctx, policies, expiresAt, entityID, time.Time{}, "", opts...)
 }
 
 // createWithEntityBounded mints and stores a token. An expiring token gets its
 // renewal ceiling here: the later of its own expiry and now plus the system
 // maximum, then clamped (with the expiry) to bound when bound is non-zero.
-func (st *Store) createWithEntityBounded(ctx context.Context, policies []string, expiresAt time.Time, entityID string, bound time.Time, parentHash string) (*Token, error) {
+func (st *Store) createWithEntityBounded(ctx context.Context, policies []string, expiresAt time.Time, entityID string, bound time.Time, parentHash string, opts ...Option) (*Token, error) {
 	id, err := generateID()
 	if err != nil {
 		return nil, err
@@ -383,6 +395,9 @@ func (st *Store) createWithEntityBounded(ctx context.Context, policies []string,
 		}
 	}
 	t := &Token{ID: id, Policies: policies, EntityID: entityID, CreatedTime: now, ExpiresAt: expiresAt, MaxExpiresAt: maxExpiresAt, ParentHash: parentHash}
+	for _, opt := range opts {
+		opt(t)
+	}
 	if err := st.save(ctx, t); err != nil {
 		return nil, err
 	}

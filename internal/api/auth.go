@@ -29,7 +29,10 @@ var selfTokenPaths = map[string]bool{
 // ctxKey is an unexported context key type.
 type ctxKey int
 
-const tokenCtxKey ctxKey = iota
+const (
+	tokenCtxKey ctxKey = iota
+	auditCtxKey
+)
 
 // authenticate wraps a handler so it runs only for a request that is both
 // authenticated (a valid X-Vault-Token) and authorized (the token's policies
@@ -43,7 +46,7 @@ func (h *Handler) authenticate(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		tok, err := h.tokens.Lookup(r.Context(), id)
+		tok, err := h.lookupToken(r, id)
 		switch {
 		case errors.Is(err, barrier.ErrSealed):
 			writeError(w, http.StatusServiceUnavailable, "vault is sealed")
@@ -69,6 +72,15 @@ func (h *Handler) authenticate(next http.HandlerFunc) http.HandlerFunc {
 		ctx := context.WithValue(r.Context(), tokenCtxKey, tok)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+// lookupToken returns the caller's token, from the audit step when that has already
+// looked it up for this request.
+func (h *Handler) lookupToken(r *http.Request, id string) (*token.Token, error) {
+	if a := auditFrom(r.Context()); a != nil && a.looked {
+		return a.tok, a.tokErr
+	}
+	return h.tokens.Lookup(r.Context(), id)
 }
 
 // tokenFromContext returns the authenticated token placed on the context by

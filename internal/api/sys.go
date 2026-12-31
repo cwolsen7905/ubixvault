@@ -372,6 +372,9 @@ func NewHandler(c *core.Core, opts ...Option) *Handler {
 	}
 	// Register metrics after options so gauges like build_info capture the
 	// version set by WithVersion.
+	if h.audit != nil { // set by an option
+		h.audit.OnFailure(h.metrics.ObserveAuditFailure)
+	}
 	h.registerMetrics()
 	return h
 }

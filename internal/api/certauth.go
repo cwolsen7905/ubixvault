@@ -92,7 +92,7 @@ func (h *Handler) certLogin(w http.ResponseWriter, r *http.Request) {
 		writeCertError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tokenAuthResponse(tok))
+	writeIssuedToken(w, r, tok)
 }
 
 func writeCertError(w http.ResponseWriter, err error) {

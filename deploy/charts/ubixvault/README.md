@@ -196,8 +196,9 @@ Things to know:
   validate pod ServiceAccount tokens via TokenReview.
 - **TLS.** With `tls.enabled` (default) the server serves HTTPS from a mounted
   Secret. Disabling TLS requires `devNoTLS=true` and is INSECURE.
-- **Audit is off by default** and fail-closed: enable it with a dedicated volume
-  (`audit.enabled=true`), never sharing the data disk.
+- **Audit is off by default** and fail-closed. `audit.stdout=true` sends entries to the
+  cluster's log collector; `audit.enabled=true` writes a file on a dedicated volume,
+  never the data disk. With both, one that works is enough.
 - **Ingress is optional and encrypted end to end.** When `ingress.enabled`, the
   Ingress is annotated `backend-protocol: HTTPS` so ingress-nginx re-encrypts to
   the vault (which serves HTTPS) — the ingress never sees plaintext secrets. A
@@ -236,6 +237,7 @@ Things to know:
 | `tls.existingSecret` | `""` | `kubernetes.io/tls` Secret to mount. |
 | `tls.certManager.enabled` | `false` | Issue the cert via cert-manager instead. |
 | `devNoTLS` | `false` | Allow plaintext on a non-loopback address (INSECURE). |
+| `audit.stdout` | `false` | Audit entries on standard output. |
 | `audit.enabled` | `false` | Fail-closed audit log; use a dedicated volume. |
 | `kubernetesAuth.enabled` | `true` | Bind SA to `system:auth-delegator`. |
 | `service.type` / `.port` | `ClusterIP` / `8200` | In-cluster Service. |

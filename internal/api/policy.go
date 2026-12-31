@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -99,8 +100,9 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 		Policies []string      `json:"policies"`
 		TTL      vaultDuration `json:"ttl"` // optional duration; empty uses the default TTL
 		// Sent on every request by Vault's own client (zero-valued when unused).
-		// display_name is cosmetic and ignored; the others would change what the
-		// token may do, so they are refused unless left at their zero value.
+		// display_name labels the token in lookups and the audit log; the others
+		// would change what the token may do, so they are refused unless left at
+		// their zero value.
 		DisplayName string `json:"display_name"`
 		NumUses     int    `json:"num_uses"`
 		Type        string `json:"type"`
@@ -183,6 +185,7 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	name := token.WithDisplayName(createdDisplayName(req.DisplayName))
 	var tok *token.Token
 	switch {
 	case !sudo:
@@ -195,13 +198,13 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 		// with the parent (ADR D-022). Root- and sudo-created tokens are orphans,
 		// like Vault's create-orphan, so revoking an operator's token does not
 		// take down every token they ever issued.
-		tok, err = h.tokens.CreateChild(r.Context(), parent, req.Policies, ttl, explicitMax)
+		tok, err = h.tokens.CreateChild(r.Context(), parent, req.Policies, ttl, explicitMax, name)
 	case explicitMax > 0:
-		tok, err = h.tokens.CreateCapped(r.Context(), req.Policies, ttl, explicitMax)
+		tok, err = h.tokens.CreateCapped(r.Context(), req.Policies, ttl, explicitMax, name)
 	case ttl > 0:
-		tok, err = h.tokens.CreateWithTTL(r.Context(), req.Policies, ttl)
+		tok, err = h.tokens.CreateWithTTL(r.Context(), req.Policies, ttl, name)
 	default:
-		tok, err = h.tokens.Create(r.Context(), req.Policies)
+		tok, err = h.tokens.Create(r.Context(), req.Policies, name)
 	}
 	if errors.Is(err, token.ErrTokenNotFound) { // revoked since it was authenticated
 		writeError(w, http.StatusForbidden, "permission denied")
@@ -211,7 +214,25 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tokenAuthResponse(tok))
+	writeIssuedToken(w, r, tok)
+}
+
+var displayNameJunk = regexp.MustCompile(`[^a-zA-Z0-9-]+`)
+
+// createdDisplayName is the display name of a token made by token/create, as Vault
+// forms it: "token", or "token-" and what the caller asked for with anything but
+// letters, digits and dashes replaced. The prefix keeps it from passing for a
+// login ("userpass-alice").
+func createdDisplayName(asked string) string {
+	const maxLen = 128
+	if len(asked) > maxLen {
+		asked = asked[:maxLen]
+	}
+	asked = strings.Trim(displayNameJunk.ReplaceAllString(asked, "-"), "-")
+	if asked == "" {
+		return "token"
+	}
+	return "token-" + asked
 }
 
 // notIn returns the entries of want that are absent from have, in order and
@@ -307,6 +328,7 @@ func (h *Handler) writeTokenInfo(w http.ResponseWriter, r *http.Request, tok *to
 	writeData(w, map[string]any{
 		"id":                id,
 		"accessor":          tok.Accessor(),
+		"display_name":      tok.DisplayName,
 		"policies":          policies,
 		"identity_policies": identityPolicies,
 		"entity_id":         tok.EntityID,
@@ -318,6 +340,15 @@ func (h *Handler) writeTokenInfo(w http.ResponseWriter, r *http.Request, tok *to
 		"orphan":            tok.IsOrphan(),
 		"type":              "service",
 	})
+}
+
+// writeIssuedToken answers a login or token/create with the new token, and names it
+// in the audit log's response entry.
+func writeIssuedToken(w http.ResponseWriter, r *http.Request, tok *token.Token) {
+	if a := auditFrom(r.Context()); a != nil {
+		a.issued = auditIdentity(tok)
+	}
+	writeJSON(w, http.StatusOK, tokenAuthResponse(tok))
 }
 
 // tokenAuthResponse builds the {"auth": ...} body for a token, including its

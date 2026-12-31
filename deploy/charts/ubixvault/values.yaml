@@ -213,10 +213,16 @@ tls:
 devNoTLS: false
 
 # --- Audit logging ---------------------------------------------------------
-# Audit is FAIL-CLOSED: if the sink is unavailable or full, the vault stops
-# serving. Off by default so a filling disk cannot take the vault down
-# unexpectedly. Enable with a DEDICATED volume in production-like use.
+# Audit is FAIL-CLOSED: if no sink can record a request, the vault refuses it. With
+# both sinks on, one that works is enough.
 audit:
+  # JSON entries on standard output, for the cluster's log collector: no volume to
+  # fill. They are kept only as long as the collector keeps them. Can be turned on
+  # for a running release.
+  stdout: false
+  # Entries in a file. Off by default so a filling disk cannot take the vault down
+  # unexpectedly. Enable with a DEDICATED volume. A StatefulSet's volumes cannot
+  # change, so turning this on for a running release means recreating it.
   enabled: false
   # Must live under audit.persistence.mountPath below — the server opens this
   # file without creating parent dirs, and audit is fail-closed, so a path

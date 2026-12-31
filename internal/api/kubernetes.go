@@ -127,13 +127,7 @@ func (h *Handler) k8sLogin(w http.ResponseWriter, r *http.Request) {
 		writeKubeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"auth": map[string]any{
-			"client_token": tok.ID,
-			"accessor":     tok.Accessor(),
-			"policies":     tok.Policies,
-		},
-	})
+	writeIssuedToken(w, r, tok)
 }
 
 func writeKubeError(w http.ResponseWriter, err error) {

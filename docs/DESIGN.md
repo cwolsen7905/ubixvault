@@ -125,8 +125,9 @@ material in the log.
 
 **Where entries go — pluggable devices (`AuditDevice` interface):**
 - **MVP: file device** — structured **JSON, one object per request and one per response**, appended to an operator-configured path (e.g. `/var/log/ubixvault/audit.log`).
-- **Post-MVP: syslog and socket devices** — stream to a SIEM / log aggregator (Splunk, ELK, …) over TCP/UDP/unix socket.
-- **Multiple devices** may be enabled at once. Auditing is **fail-closed**: if a device marked mandatory cannot record an entry, the request is refused rather than served unaudited — auditing cannot be bypassed by breaking the log sink. (This creates an availability tension — see §8.)
+- **Stream device** — the same JSON lines on standard output, for a container's log collector.
+- **Not yet: syslog and socket devices** — stream to a SIEM / log aggregator (Splunk, ELK, …) over TCP/UDP/unix socket.
+- **Multiple devices** may be enabled at once. Auditing is **fail-closed**: if no device can record an entry, the request is refused rather than served unaudited. One that works is enough, as in Vault (ADR D-027). (This creates an availability tension — see §8.)
 - *Tamper-evidence* (append-only, hash-chained entries) is noted as an optional extension; the MVP does not claim it.
 
 ### 3.8 Supporting glue (mostly post-MVP)
@@ -287,7 +288,7 @@ every later extension additive.
 ### 7.2 Security engineering standards
 
 - **Default-deny** everywhere; **least privilege** via short-lived tokens and dynamic secrets.
-- **Fail closed** — if a mandatory audit device can't record, the request is refused; if the barrier can't verify, the node stays sealed.
+- **Fail closed** — if no audit device can record it, the request is refused; if the barrier can't verify, the node stays sealed.
 - **No secrets in logs or errors** — sensitive values are HMAC'd in audit, never logged in plaintext; error messages never leak key material.
 - **Constant-time** comparisons for tokens/HMACs (`crypto/subtle`); vetted stdlib crypto only — **no hand-rolled cryptography**. The sole, deliberate exception is Shamir secret sharing (a secret-sharing scheme, not a cipher), implemented in-house with constant-time field arithmetic and test vectors — see `docs/DECISIONS.md` (D-009). Ciphers, hashes, and primitives remain standard-library only.
 - **Defense in depth** — barrier encryption + sealed-at-rest + TLS-in-transit + ACLs are independent layers.
