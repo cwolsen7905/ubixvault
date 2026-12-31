@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 
@@ -10,8 +11,8 @@ import (
 	"github.com/cwolsen7905/ubixvault/internal/kv"
 )
 
-// kvWriteRequest is the body of a KV write. options is accepted (for Vault
-// client compatibility) but currently ignored.
+// kvWriteRequest is the body of a KV write. The one option is "cas"
+// (check-and-set); others are ignored, as in Vault.
 type kvWriteRequest struct {
 	Data    map[string]any `json:"data"`
 	Options map[string]any `json:"options"`
@@ -27,7 +28,17 @@ func (h *Handler) kvWrite(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	vm, err := h.kv.Write(r.Context(), r.PathValue("path"), req.Data)
+	cas, hasCAS, err := parseCAS(req.Options)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var vm *kv.VersionMeta
+	if hasCAS {
+		vm, err = h.kv.WriteCAS(r.Context(), r.PathValue("path"), req.Data, cas)
+	} else {
+		vm, err = h.kv.Write(r.Context(), r.PathValue("path"), req.Data)
+	}
 	if err != nil {
 		writeKVError(w, err)
 		return
@@ -108,6 +119,27 @@ func (h *Handler) kvDeleteMetadata(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// parseCAS reads the "cas" write option: a whole number, or one in a string as
+// Vault also takes. Anything else is an error rather than a write without the
+// check the client asked for.
+func parseCAS(options map[string]any) (cas int, ok bool, err error) {
+	raw, ok := options["cas"]
+	if !ok {
+		return 0, false, nil
+	}
+	switch v := raw.(type) {
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) <= math.MaxInt32 {
+			return int(v), true, nil
+		}
+	case string:
+		if n, err := strconv.Atoi(v); err == nil {
+			return n, true, nil
+		}
+	}
+	return 0, false, errors.New("options.cas must be an integer")
+}
+
 // parseVersion reads the ?version= query parameter (default 0 = latest).
 func parseVersion(r *http.Request) (int, error) {
 	q := r.URL.Query().Get("version")
@@ -130,6 +162,9 @@ func writeKVError(w http.ResponseWriter, err error) {
 	case errors.Is(err, kv.ErrSecretNotFound), errors.Is(err, kv.ErrVersionNotFound),
 		errors.Is(err, kv.ErrVersionDeleted), errors.Is(err, kv.ErrVersionDestroyed):
 		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, kv.ErrCASMismatch):
+		// Vault's exact words: its clients match on them.
+		writeError(w, http.StatusBadRequest, "check-and-set parameter did not match the current version")
 	case errors.Is(err, kv.ErrInvalidPath):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
