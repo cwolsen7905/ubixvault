@@ -146,10 +146,47 @@ func TestSecretDeleteMetadataRemovesAll(t *testing.T) {
 	}
 }
 
-func TestSecretWriteAcceptsOptions(t *testing.T) {
+func TestSecretCheckAndSet(t *testing.T) {
 	h, root := unsealedHandler(t)
-	rec := doAuth(t, h, "POST", "/v1/secret/data/p", `{"data":{"a":"b"},"options":{"cas":0}}`, root)
+	const mismatch = "check-and-set parameter did not match the current version"
+	const notInt = "options.cas must be an integer"
+	// Steps run in order against one secret.
+	for _, tc := range []struct {
+		name, options string
+		wantErr       string // "" means the write succeeds
+	}{
+		{"cas 1 on a missing secret", `{"cas":1}`, mismatch},
+		{"cas 0 creates", `{"cas":0}`, ""}, // v1
+		{"cas 0 on an existing secret", `{"cas":0}`, mismatch},
+		{"current version", `{"cas":1}`, ""}, // v2
+		{"stale version", `{"cas":1}`, mismatch},
+		{"version in a string", `{"cas":"2"}`, ""}, // v3
+		{"no cas", `{}`, ""},                       // v4
+		{"null options", `null`, ""},               // v5
+		{"negative", `{"cas":-1}`, mismatch},
+		{"fraction", `{"cas":5.5}`, notInt},
+		{"null cas", `{"cas":null}`, notInt},
+		{"word", `{"cas":"five"}`, notInt},
+		{"boolean", `{"cas":true}`, notInt},
+		{"huge", `{"cas":1e300}`, notInt},
+	} {
+		rec := doAuth(t, h, "POST", "/v1/secret/data/p", `{"data":{"a":"b"},"options":`+tc.options+`}`, root)
+		if tc.wantErr == "" {
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: = %d, body=%s", tc.name, rec.Code, rec.Body.String())
+			}
+			continue
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: = %d, want 400", tc.name, rec.Code)
+		}
+		if got := decode[errorResponse](t, rec).Errors; len(got) != 1 || got[0] != tc.wantErr {
+			t.Fatalf("%s: errors = %q, want %q", tc.name, got, tc.wantErr)
+		}
+	}
+	// Refused writes stored nothing.
+	rec := doAuth(t, h, "POST", "/v1/secret/data/p", `{"data":{"a":"c"},"options":{"cas":5}}`, root)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("write with options = %d, body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("version is not 5 after five accepted writes: %d %s", rec.Code, rec.Body.String())
 	}
 }
