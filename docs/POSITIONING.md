@@ -65,7 +65,7 @@ that was Enterprise-gated (HSM) for years — reached without any provider SDK.
 | Vault Enterprise capability | uBixVault |
 | --- | --- |
 | HSM / cloud-KMS auto-unseal (+ seal-wrap) | 🟡 KMS/HSM unseal via the external-command seal; no seal-wrap |
-| Automated snapshots to cloud storage | 🟡 scheduled backup CronJob (to a PVC, not object storage yet) |
+| Automated snapshots to cloud storage | 🟡 scheduled backup CronJob with a retained history (to a PVC, not object storage yet) |
 | Namespaces (in-vault multi-tenancy) | ❌ |
 | Performance + DR replication; performance standbys | ❌ |
 | Sentinel policies (ABAC / EGP / RGP) | ❌ — ACL (JSON + HCL) only |

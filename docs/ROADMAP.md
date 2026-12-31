@@ -1,6 +1,6 @@
 # uBixVault — Roadmap
 
-> **Status:** Active · Last updated 2026-12-31 · Current release **`v1.10.0`**.
+> **Status:** Active · Last updated 2026-12-31 · Current release **`v1.11.0`**.
 > What comes next is under [Next](#next--the-order-of-work). The external security review is an assurance
 > milestone, **not** a version gate, and does **not** hold back v1 or later
 > releases (see `docs/VERSIONING.md`).
@@ -54,15 +54,11 @@ are the plan, not a promise.
 
 ### 1. Operational security — before new Enterprise features
 
-**1.11 — safe writes, revocation, audit**
-- [ ] **KV check-and-set.** `options.cas` is accepted and ignored, so a client that asks
-      not to overwrite a newer version overwrites it anyway. Later: `cas_required`.
-- [ ] **Token accessors and admin revocation.** Only `revoke-self` exists: an operator
-      cannot revoke a leaked token without holding it. Add accessors, `auth/token/revoke`,
-      `revoke-accessor` and `lookup-accessor`.
-- [ ] **Audit that names who.** Entries carry a token HMAC but no user, entity, policies
-      or request ID. Add those, reopen the file on `SIGHUP` so it can be rotated, and add
-      a second device type (syslog or socket).
+**1.11 — safe writes, revocation, audit** (shipped 2026-12-31)
+- [x] **KV check-and-set**, enforced. Later: `cas_required`.
+- [x] **Token accessors and admin revocation** (ADR D-026).
+- [x] **Audit that names who**, with rotation on `SIGHUP` and standard output as a
+      second device (ADR D-027).
 
 **1.12 — keys and sign-in**
 - [ ] **Barrier key rotation** (`sys/rotate`). Rekey changes the unseal shares only; the
@@ -80,8 +76,8 @@ are the plan, not a promise.
 - [ ] **Raft soak, then drop "experimental"** (below). First make the nightly
       Jepsen-lite checker decide nearly all of its windows: it reports "no violation"
       without deciding many of them.
-- [ ] **Backups** — timestamped history, retention, object-storage upload, and an
-      automated restore test.
+- [ ] **Backups** — object-storage upload and an automated restore test. Timestamped
+      history and retention shipped in 1.11.
 
 ### 3. Groundwork and everyday gaps
 
@@ -237,6 +233,7 @@ The order of work is under [Next](#next--the-order-of-work); this section is the
 - [x] **Console as an application** (1.8.0) — sidebar, dashboard, key/value browser, users and roles for every auth method, controls that follow `sys/capabilities-self`, sign-in methods from `sys/internal/ui/mounts`, system-following themes; Helm `sealExternal`.
 - [x] **Create and update follow existence** (1.9.0) — a new entry needs `create`, an existing one `update`, actions `update`, as in Vault (ADR D-025).
 - [x] **CLI token create and single-key init** (1.10.0): `explicit_max_ttl` caps a token's lifetime, the CLIs' `token create` fields are accepted or refused by name, and `operator init` takes 1 share with threshold 1, as in Vault.
+- [x] **Safe writes, revocation, audit** (1.11.0): KV check-and-set, token accessors and revocation of other tokens (ADR D-026), audit entries that say who asked, on a file and/or standard output (ADR D-027), and backups that a failed run cannot destroy.
 
 ### Toward Vault Enterprise parity (Enterprise-differentiated features)
 Mostly large and compliance-oriented; listed so the gap is explicit (see

@@ -6,6 +6,14 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-31
+
+> Safe writes, revocation and audit: check-and-set is enforced, any token can be
+> revoked by its accessor, and audit entries say who asked. Backups can no longer
+> be destroyed by a failed run. No storage migration. **Before upgrading, check
+> three things:** clients that send `cas`, policies that grant `update` on
+> `auth/token/*`, and the expiry of your backup token.
+
 ### Added
 
 - **Audit entries say who** (ADR D-027). Each has the token's `auth` (accessor,
@@ -926,6 +934,7 @@ Eleventh beta: cloud-KMS / HSM auto-unseal — the last 1.0 engineering gate.
   a failing or slow command leaves the vault sealed (fail-safe). Joins the static
   KEK and transit seals behind the same interface.
 
+[1.11.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.11.0
 [1.10.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.10.0
 [1.9.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.9.0
 [1.8.1]: https://github.com/ubixsys/ubixvault/releases/tag/v1.8.1
