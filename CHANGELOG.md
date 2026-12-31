@@ -24,6 +24,20 @@ All notable changes to uBixVault are documented here. The format is based on
   could outlive its revoked parent. Revocation now waits for either, and a token
   that has just been revoked can no longer create children.
 
+### Fixed
+
+- **KV check-and-set works.** A write's `options.cas` was accepted and ignored, so
+  a client that asked not to overwrite a newer version got a success and
+  overwrote it. Now the write goes ahead only if `cas` is the secret's current
+  version (`0`: the secret must not exist), and otherwise stores nothing and
+  answers 400 `check-and-set parameter did not match the current version`, as in
+  Vault. A `cas` that is not an integer is a 400. **Clients that already send a
+  wrong `cas` will start to see these errors.** The per-secret and per-mount
+  `cas_required` setting is not supported.
+- **Concurrent writes to one KV secret no longer lose a version.** Two at once
+  could both take the same version number, and one's data was replaced with no
+  trace. Changes to a secret now run one at a time.
+
 ### Documentation
 
 - The chart README no longer says no image is published: the chart pulls
