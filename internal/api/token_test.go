@@ -343,3 +343,113 @@ func TestRoleTokenTTLAboveMaxIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// newTokenWithAccessor creates a token and returns it and its accessor.
+func newTokenWithAccessor(t *testing.T, h http.Handler, by, body string) (tok, accessor string) {
+	t.Helper()
+	rec := doAuth(t, h, "POST", "/v1/auth/token/create", body, by)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create = %d %s", rec.Code, rec.Body.String())
+	}
+	auth := decode[map[string]any](t, rec)["auth"].(map[string]any)
+	return auth["client_token"].(string), auth["accessor"].(string)
+}
+
+func alive(t *testing.T, h http.Handler, tok string) bool {
+	t.Helper()
+	return doAuth(t, h, "GET", "/v1/auth/token/lookup-self", "", tok).Code == http.StatusOK
+}
+
+func TestRevokeByAccessor(t *testing.T) {
+	h, root := unsealedHandler(t)
+	setPolicy(t, h, root, "killer", `{"path":{"auth/token/revoke-accessor":{"capabilities":["update"]},"auth/token/lookup-accessor":{"capabilities":["update"]}}}`)
+	setPolicy(t, h, root, "maker", `{"path":{"auth/token/create":{"capabilities":["update"]}}}`)
+	killer := tokenWith(t, h, root, `{"policies":["killer"]}`)
+	leaked, accessor := newTokenWithAccessor(t, h, root, `{"policies":["maker"]}`)
+	child, _ := newTokenWithAccessor(t, h, leaked, `{"policies":["maker"]}`)
+	if doAuth(t, h, "POST", "/v1/cubbyhole/x", `{"a":"b"}`, leaked).Code >= 300 {
+		t.Fatal("cubbyhole write failed")
+	}
+
+	// An accessor is not a credential, and lookup by accessor never shows the token.
+	if alive(t, h, accessor) {
+		t.Fatal("the accessor works as a token")
+	}
+	rec := doAuth(t, h, "POST", "/v1/auth/token/lookup-accessor", `{"accessor":"`+accessor+`"}`, killer)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), leaked) {
+		t.Fatalf("lookup-accessor = %d %s", rec.Code, rec.Body.String())
+	}
+	data := decode[map[string]any](t, rec)["data"].(map[string]any)
+	if data["id"] != "" || data["accessor"] != accessor {
+		t.Fatalf("lookup-accessor data = %v", data)
+	}
+
+	// No grant, no revoke — not even one's own parent's or child's.
+	if rec := doAuth(t, h, "POST", "/v1/auth/token/revoke-accessor", `{"accessor":"`+accessor+`"}`, child); rec.Code != http.StatusForbidden {
+		t.Fatalf("revoke without a grant = %d", rec.Code)
+	}
+	if rec := doAuth(t, h, "POST", "/v1/auth/token/revoke-accessor", `{"accessor":"`+accessor+`"}`, killer); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke = %d %s", rec.Code, rec.Body.String())
+	}
+	if alive(t, h, leaked) || alive(t, h, child) {
+		t.Fatal("the token or its child is still valid")
+	}
+	if !alive(t, h, killer) {
+		t.Fatal("the caller's own token was revoked")
+	}
+
+	// Gone, mistyped, or not an accessor at all: an error, never "revoked".
+	for _, a := range []string{accessor, strings.Repeat("0", 64), "nope", leaked, "../token/x", strings.Repeat("0", 63) + "/"} {
+		for _, op := range []string{"revoke-accessor", "lookup-accessor"} {
+			if rec := doAuth(t, h, "POST", "/v1/auth/token/"+op, `{"accessor":"`+a+`"}`, killer); rec.Code != http.StatusNotFound {
+				t.Fatalf("%s %q = %d, want 404", op, a, rec.Code)
+			}
+		}
+	}
+}
+
+func TestLookupAndRevokeOtherToken(t *testing.T) {
+	h, root := unsealedHandler(t)
+	tok, accessor := newTokenWithAccessor(t, h, root, `{"policies":["p"]}`)
+	plain := createPlainToken(t, h, root)
+	body := `{"token":"` + tok + `"}`
+
+	for _, op := range []string{"lookup", "revoke"} {
+		if rec := doAuth(t, h, "POST", "/v1/auth/token/"+op, body, plain); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s without a grant = %d", op, rec.Code)
+		}
+		if rec := doAuth(t, h, "POST", "/v1/auth/token/"+op, `{}`, root); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s with no token = %d", op, rec.Code)
+		}
+	}
+	rec := doAuth(t, h, "POST", "/v1/auth/token/lookup", body, root)
+	if data := decode[map[string]any](t, rec)["data"].(map[string]any); data["id"] != tok || data["accessor"] != accessor {
+		t.Fatalf("lookup data = %v", data)
+	}
+	for range 2 { // repeating a revoke is a success
+		if rec := doAuth(t, h, "POST", "/v1/auth/token/revoke", body, root); rec.Code != http.StatusNoContent {
+			t.Fatalf("revoke = %d", rec.Code)
+		}
+	}
+	if alive(t, h, tok) {
+		t.Fatal("still valid after revoke")
+	}
+	if rec := doAuth(t, h, "POST", "/v1/auth/token/lookup", body, root); rec.Code != http.StatusNotFound {
+		t.Fatalf("lookup after revoke = %d", rec.Code)
+	}
+}
+
+func TestListAccessorsNeedsSudo(t *testing.T) {
+	h, root := unsealedHandler(t)
+	setPolicy(t, h, root, "lister", `{"path":{"auth/token/accessors":{"capabilities":["list"]}}}`)
+	setPolicy(t, h, root, "sudoer", `{"path":{"auth/token/accessors":{"capabilities":["list","sudo"]}}}`)
+	lister := tokenWith(t, h, root, `{"policies":["lister"]}`)
+	sudoer, accessor := newTokenWithAccessor(t, h, root, `{"policies":["sudoer"]}`)
+	if rec := doAuth(t, h, "LIST", "/v1/auth/token/accessors", "", lister); rec.Code != http.StatusForbidden {
+		t.Fatalf("list without sudo = %d", rec.Code)
+	}
+	rec := doAuth(t, h, "LIST", "/v1/auth/token/accessors", "", sudoer)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), accessor) || strings.Contains(rec.Body.String(), "uv.") {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+	}
+}

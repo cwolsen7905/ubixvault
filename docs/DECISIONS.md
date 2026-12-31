@@ -768,3 +768,29 @@ allows less than before, so this ships in a minor release with an upgrade check
 the write are separate steps, so two writers racing to create the same name can
 both pass as `create`; Vault has the same window. Identity entity and group
 writes take their target from the body and need `update`.
+
+## D-026 — A token's accessor is its storage hash
+
+**Status:** Accepted · 2026-12-31 · ships in 1.11.0
+
+**Decision:** a token's accessor, the ID an operator can use to look it up or
+revoke it without holding it, is the SHA-256 of the token: the name its record is
+already stored under. `auth/token/lookup-accessor`, `revoke-accessor`, `accessors`
+(list, needs `sudo`), and `lookup` and `revoke` by value follow Vault's paths and
+request shapes. Every login and lookup response carries `accessor`.
+
+**Why:** until now a leaked token could be revoked only by someone who had it. The
+hash works at once for every token already issued, needs no second record, and so
+cannot drift from the token it names. It is safe to show: a token has 192 random
+bits, so the hash cannot be turned back into it, and presenting it as a token
+fails, because the lookup hashes it again.
+
+**Options rejected:** *A random accessor with its own index*, as Vault has: one
+more write per login, a backfill for existing tokens, and an index that can be
+left behind by a failed write, since storage has no transactions.
+
+**Trade-off / follow-up:** record names are not encrypted, so whoever can read the
+raw database can list accessors. Using one still takes a token with the grant.
+Accessors are 64 hex characters, longer than Vault's. An unknown accessor answers
+404, never success, so a mistyped one is not taken for a dead token. Not added:
+`renew` and `renew-accessor` for other tokens, and `revoke-orphan`.

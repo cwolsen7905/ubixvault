@@ -641,6 +641,12 @@ Build clients like this:
   (Kubernetes, AppRole, userpass, …) to how long it actually needs the token —
   minutes for a bootstrap that reads and discards. A token that is never revoked then
   stops being valid soon after. Kubernetes roles honor `ttl` from 1.4.0.
+- **Killing a leaked token.** Every token has an `accessor` (in the login response and
+  `lookup-self`), which is safe to log and share. With a policy that allows `update`
+  on `auth/token/revoke-accessor`, revoke by it:
+  `POST /v1/auth/token/revoke-accessor {"accessor":"…"}`, or
+  `vault token revoke -accessor …`. If you have the token itself, `auth/token/revoke`
+  takes that. Either also revokes its children and database leases. From 1.11.0.
 - **Renewal is bounded.** `renew-self` never extends a token past its ceiling: its
   own TTL or `-max-token-ttl` (default `768h`), whichever is longer (ADR D-022).
 

@@ -17,7 +17,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cwolsen7905/ubixvault/internal/storage"
@@ -90,6 +92,11 @@ type Token struct {
 	ParentHash string `json:"parent,omitempty"`
 }
 
+// Accessor returns the token's accessor: an ID that lets an operator look the token
+// up or revoke it, but cannot be used as the token or turned back into it. It is
+// the hash the record is stored under, so every token has one (ADR D-026).
+func (t *Token) Accessor() string { return hashID(t.ID) }
+
 // IsOrphan reports whether the token has no parent.
 func (t *Token) IsOrphan() bool { return t.ParentHash == "" }
 
@@ -130,12 +137,32 @@ type Aliaser interface {
 	ResolveAlias(ctx context.Context, mountType, name string, groups []string) (entityID string, err error)
 }
 
+// lockStripes is how many locks the tokens share. Two tokens on the same one
+// only wait for each other.
+const lockStripes = 64
+
 // Store persists and retrieves tokens.
 type Store struct {
 	store   Storage
 	now     func() time.Time
 	aliaser Aliaser
 	maxTTL  time.Duration
+
+	// mu, striped by token hash, orders a token's removal against what would
+	// otherwise undo it: a renewal writing the record back, or a child being
+	// created under it. Never hold two at once. Only the active replica writes,
+	// so an in-process lock is enough.
+	mu [lockStripes]sync.Mutex
+}
+
+// lock takes the lock for the token with this storage hash and returns the
+// function that releases it.
+func (st *Store) lock(hash string) (unlock func()) {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(hash)) // a hash.Hash never returns an error
+	mu := &st.mu[h.Sum32()%lockStripes]
+	mu.Lock()
+	return mu.Unlock
 }
 
 // NewStore returns a token store over s.
@@ -227,12 +254,23 @@ func (st *Store) capAt(bound time.Time, explicitMax time.Duration) time.Time {
 // when ttl <= 0), can never be renewed past the parent's ceiling
 // ([Store.MaxExpiry]) nor past now plus explicitMax when that is > 0, and is
 // revoked when the parent is revoked or expires ([Store.RevokeTree]). It is how
-// a token without root or sudo creates tokens.
+// a token without root or sudo creates tokens. It returns [ErrTokenNotFound] if
+// the parent has been revoked since the caller looked it up.
 func (st *Store) CreateChild(ctx context.Context, parent *Token, policies []string, ttl, explicitMax time.Duration) (*Token, error) {
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
 	parentHash := hashID(parent.ID)
+	// Held until the child is indexed: a revoke of the parent then either finds
+	// the child, or has already removed the parent and the child is refused.
+	defer st.lock(parentHash)()
+	entry, err := st.store.Get(ctx, storeKey(parent.ID))
+	if err != nil {
+		return nil, fmt.Errorf("token: read parent: %w", err)
+	}
+	if entry == nil {
+		return nil, ErrTokenNotFound
+	}
 	t, err := st.createWithEntityBounded(ctx, policies, st.now().Add(ttl), "", st.capAt(st.MaxExpiry(parent), explicitMax), parentHash)
 	if err != nil {
 		return nil, err
@@ -354,7 +392,38 @@ func (st *Store) createWithEntityBounded(ctx context.Context, policies []string,
 // Lookup returns the token with the given id. It returns [ErrTokenNotFound] if
 // absent and [ErrTokenExpired] if it has expired (deleting the expired record).
 func (st *Store) Lookup(ctx context.Context, id string) (*Token, error) {
-	entry, err := st.store.Get(ctx, storeKey(id))
+	return st.lookupHash(ctx, hashID(id))
+}
+
+// LookupAccessor is Lookup by accessor (see [Token.Accessor]).
+func (st *Store) LookupAccessor(ctx context.Context, accessor string) (*Token, error) {
+	if !validAccessor(accessor) {
+		return nil, ErrTokenNotFound
+	}
+	return st.lookupHash(ctx, accessor)
+}
+
+// ListAccessors returns the accessor of every stored token, including expired
+// ones the sweeper has not removed yet.
+func (st *Store) ListAccessors(ctx context.Context) ([]string, error) {
+	names, err := st.store.List(ctx, storePrefix)
+	if err != nil {
+		return nil, fmt.Errorf("token: list: %w", err)
+	}
+	return names, nil
+}
+
+// validAccessor reports whether s has the form of an accessor. An accessor comes
+// from a request and becomes part of a storage key, so nothing else may pass.
+func validAccessor(s string) bool {
+	if len(s) != hex.EncodedLen(sha256.Size) {
+		return false
+	}
+	return strings.Trim(s, "0123456789abcdef") == ""
+}
+
+func (st *Store) lookupHash(ctx context.Context, hash string) (*Token, error) {
+	entry, err := st.store.Get(ctx, storePrefix+hash)
 	if err != nil {
 		return nil, fmt.Errorf("token: lookup: %w", err)
 	}
@@ -379,6 +448,7 @@ func (st *Store) Lookup(ctx context.Context, id string) (*Token, error) {
 // Root and other non-expiring tokens are returned unchanged. It returns
 // [ErrTokenNotFound]/[ErrTokenExpired] like Lookup.
 func (st *Store) Renew(ctx context.Context, id string, ttl time.Duration) (*Token, error) {
+	defer st.lock(hashID(id))()
 	t, err := st.Lookup(ctx, id)
 	if err != nil {
 		return nil, err
@@ -473,6 +543,30 @@ func (st *Store) RevokeTree(ctx context.Context, id string, cleanup func(ctx con
 	return st.revokeTree(ctx, id, hashID(id), cleanup, 0)
 }
 
+// RevokeAccessor is RevokeTree by accessor (see [Token.Accessor]). Unlike it, it
+// returns [ErrTokenNotFound] when there was nothing to revoke: a mistyped accessor
+// must not look like a token that is now dead. An expired token is revoked too.
+func (st *Store) RevokeAccessor(ctx context.Context, accessor string, cleanup func(ctx context.Context, id string) error) (int, error) {
+	if !validAccessor(accessor) {
+		return 0, ErrTokenNotFound
+	}
+	entry, err := st.store.Get(ctx, storePrefix+accessor)
+	if err != nil {
+		return 0, fmt.Errorf("token: read: %w", err)
+	}
+	var t Token // stays empty if the record is gone; its children may not be
+	if entry != nil {
+		if err := json.Unmarshal(entry.Value, &t); err != nil {
+			return 0, fmt.Errorf("token: unmarshal: %w", err)
+		}
+	}
+	n, err := st.revokeTree(ctx, t.ID, accessor, cleanup, 0)
+	if err == nil && n == 0 {
+		return 0, ErrTokenNotFound
+	}
+	return n, err
+}
+
 // maxTreeDepth bounds the recursion; child chains are one parent deep per
 // token/create call, so a real tree never approaches it.
 const maxTreeDepth = 64
@@ -481,8 +575,51 @@ func (st *Store) revokeTree(ctx context.Context, id, hash string, cleanup func(c
 	if depth > maxTreeDepth {
 		return 0, fmt.Errorf("token: revoke: tree deeper than %d", maxTreeDepth)
 	}
-	revoked := 0
+	// Children first, so that a failure part way leaves the parent in place and
+	// the revoke can be retried.
+	revoked, err := st.revokeChildren(ctx, hash, cleanup, depth)
+	if err != nil {
+		return revoked, err
+	}
 
+	entry, err := st.store.Get(ctx, storePrefix+hash)
+	if err != nil {
+		return revoked, fmt.Errorf("token: read: %w", err)
+	}
+	if entry == nil {
+		return revoked, nil
+	}
+	var t Token
+	_ = json.Unmarshal(entry.Value, &t)
+	if cleanup != nil {
+		if err := cleanup(ctx, id); err != nil {
+			return revoked, err
+		}
+	}
+	if err := st.deleteRecord(ctx, hash); err != nil {
+		return revoked, fmt.Errorf("token: revoke: %w", err)
+	}
+	revoked++
+	if t.ParentHash != "" {
+		_ = st.store.Delete(ctx, childKey(t.ParentHash, hash)) // best effort; a stale entry is skipped
+	}
+
+	// Again, for a child created after the first pass. With the record gone no
+	// more can be (see CreateChild).
+	n, err := st.revokeChildren(ctx, hash, cleanup, depth)
+	return revoked + n, err
+}
+
+// deleteRecord removes a token's record, waiting for a renewal or a child
+// creation in progress.
+func (st *Store) deleteRecord(ctx context.Context, hash string) error {
+	defer st.lock(hash)()
+	return st.store.Delete(ctx, storePrefix+hash)
+}
+
+// revokeChildren revokes every token indexed under hash, and theirs.
+func (st *Store) revokeChildren(ctx context.Context, hash string, cleanup func(ctx context.Context, id string) error, depth int) (int, error) {
+	revoked := 0
 	children, err := st.store.List(ctx, childPrefix+hash+"/")
 	if err != nil {
 		return 0, fmt.Errorf("token: list children: %w", err)
@@ -506,28 +643,7 @@ func (st *Store) revokeTree(ctx context.Context, id, hash string, cleanup func(c
 			return revoked, fmt.Errorf("token: unindex child: %w", err)
 		}
 	}
-
-	entry, err := st.store.Get(ctx, storePrefix+hash)
-	if err != nil {
-		return revoked, fmt.Errorf("token: read: %w", err)
-	}
-	if entry == nil {
-		return revoked, nil
-	}
-	var t Token
-	_ = json.Unmarshal(entry.Value, &t)
-	if cleanup != nil {
-		if err := cleanup(ctx, id); err != nil {
-			return revoked, err
-		}
-	}
-	if err := st.store.Delete(ctx, storePrefix+hash); err != nil {
-		return revoked, fmt.Errorf("token: revoke: %w", err)
-	}
-	if t.ParentHash != "" {
-		_ = st.store.Delete(ctx, childKey(t.ParentHash, hash)) // best effort; a stale entry is skipped
-	}
-	return revoked + 1, nil
+	return revoked, nil
 }
 
 func childKey(parentHash, childHash string) string {

@@ -554,3 +554,18 @@ func TestExplicitMaxTTL(t *testing.T) {
 		t.Fatalf("child with a cap past its parent's ceiling: %v, want the parent's %v", loose.MaxExpiresAt, want)
 	}
 }
+
+func TestRevokeAccessorOfAnExpiredToken(t *testing.T) {
+	ctx := context.Background()
+	st, _, now := clockedStore()
+	tok, _ := st.CreateWithTTL(ctx, []string{"p"}, time.Minute)
+	*now = now.Add(time.Hour)
+	if _, err := st.LookupAccessor(ctx, tok.Accessor()); !errors.Is(err, ErrTokenExpired) {
+		t.Fatalf("lookup err = %v", err)
+	}
+	var cleaned string
+	n, err := st.RevokeAccessor(ctx, tok.Accessor(), func(_ context.Context, id string) error { cleaned = id; return nil })
+	if n != 1 || err != nil || cleaned != tok.ID {
+		t.Fatalf("revoke = %d, %v, cleaned %q", n, err, cleaned)
+	}
+}

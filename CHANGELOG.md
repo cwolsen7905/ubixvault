@@ -6,6 +6,26 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- **Backup history:** `operator snapshot save -keep N` and the chart's `backup.keep`
+  keep the newest N timestamped snapshots.
+- **Revoke or look up a token without having it** (ADR D-026). Every token has an
+  `accessor`, shown at login and lookup, that identifies it but cannot be used as
+  it; tokens issued by earlier versions have one too. New, as in Vault:
+  `auth/token/lookup`, `lookup-accessor`, `revoke`, `revoke-accessor`, and
+  `LIST auth/token/accessors` (needs `sudo`). Revoking takes the token's children,
+  database leases and cubbyhole with it. **A policy that already grants `update` on
+  `auth/token/*` now allows revoking any token, root tokens included:** narrow it
+  if that is not intended.
+
+### Security
+
+- **A revoked token stays revoked.** A renewal in progress while the token was
+  being revoked could write it back, and a child token created at that moment
+  could outlive its revoked parent. Revocation now waits for either, and a token
+  that has just been revoked can no longer create children.
+
 ### Fixed
 
 - **A failed backup no longer destroys or passes for a good one.** `operator
@@ -19,11 +39,17 @@ All notable changes to uBixVault are documented here. The format is based on
   a Job and would block node drains.
 - The chart README's backup token expired after 32 days, and backups with it; its
   example now sets a one-year `ttl`. **If you followed it, replace your token.**
-
-### Added
-
-- **Backup history:** `operator snapshot save -keep N` and the chart's `backup.keep`
-  keep the newest N timestamped snapshots.
+- **KV check-and-set works.** A write's `options.cas` was accepted and ignored, so
+  a client that asked not to overwrite a newer version got a success and
+  overwrote it. Now the write goes ahead only if `cas` is the secret's current
+  version (`0`: the secret must not exist), and otherwise stores nothing and
+  answers 400 `check-and-set parameter did not match the current version`, as in
+  Vault. A `cas` that is not an integer is a 400. **Clients that already send a
+  wrong `cas` will start to see these errors.** The per-secret and per-mount
+  `cas_required` setting is not supported.
+- **Concurrent writes to one KV secret no longer lose a version.** Two at once
+  could both take the same version number, and one's data was replaced with no
+  trace. Changes to a secret now run one at a time.
 
 ### Documentation
 

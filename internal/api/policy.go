@@ -203,6 +203,10 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 	default:
 		tok, err = h.tokens.Create(r.Context(), req.Policies)
 	}
+	if errors.Is(err, token.ErrTokenNotFound) { // revoked since it was authenticated
+		writeError(w, http.StatusForbidden, "permission denied")
+		return
+	}
 	if err != nil {
 		writeInternal(w, err)
 		return
@@ -251,6 +255,10 @@ func (h *Handler) renewSelf(w http.ResponseWriter, r *http.Request) {
 		ttl = d
 	}
 	renewed, err := h.tokens.Renew(r.Context(), tok.ID, ttl)
+	if errors.Is(err, token.ErrTokenNotFound) || errors.Is(err, token.ErrTokenExpired) { // since it was authenticated
+		writeError(w, http.StatusForbidden, "permission denied")
+		return
+	}
 	if err != nil {
 		writeInternal(w, err)
 		return
@@ -267,6 +275,12 @@ func (h *Handler) lookupSelf(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "no token on request")
 		return
 	}
+	h.writeTokenInfo(w, r, tok, tok.ID)
+}
+
+// writeTokenInfo writes a token's lookup response. id is the token value to show:
+// "" when the caller looked it up by accessor and may not have it.
+func (h *Handler) writeTokenInfo(w http.ResponseWriter, r *http.Request, tok *token.Token, id string) {
 	identityPolicies := []string{}
 	if h.identity != nil && tok.EntityID != "" {
 		p, err := h.identity.PoliciesFor(r.Context(), tok.EntityID)
@@ -291,7 +305,8 @@ func (h *Handler) lookupSelf(w http.ResponseWriter, r *http.Request) {
 		policies = []string{}
 	}
 	writeData(w, map[string]any{
-		"id":                tok.ID,
+		"id":                id,
+		"accessor":          tok.Accessor(),
 		"policies":          policies,
 		"identity_policies": identityPolicies,
 		"entity_id":         tok.EntityID,
@@ -317,6 +332,7 @@ func tokenAuthResponse(tok *token.Token) map[string]any {
 	return map[string]any{
 		"auth": map[string]any{
 			"client_token":   tok.ID,
+			"accessor":       tok.Accessor(),
 			"policies":       tok.Policies,
 			"entity_id":      tok.EntityID,
 			"lease_duration": leaseSeconds,
