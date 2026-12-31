@@ -156,7 +156,7 @@ func runServer(args []string) error {
 	rateLimit := fs.Float64("rate-limit", 0, "per-client API requests/second (0 disables rate limiting)")
 	rateBurst := fs.Float64("rate-limit-burst", 0, "rate-limit burst size; defaults to -rate-limit when unset")
 	rateTrustFwd := fs.Bool("rate-limit-trust-forwarded", false,
-		"key rate limits by X-Forwarded-For (enable only behind a trusted proxy)")
+		"key rate limits by the last X-Forwarded-For address, the one your proxy adds (enable only if clients cannot bypass the proxy)")
 	logTLSAborts := fs.Bool("log-tls-handshake-aborts", false,
 		"log every TLS handshake the client abandons (e.g. TCP health checks); by default they are counted and summarized every 5m")
 	maxTokenTTL := fs.Duration("max-token-ttl", token.DefaultMaxTTL,
