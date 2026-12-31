@@ -50,8 +50,11 @@ func Write(ctx context.Context, b storage.Backend, w io.Writer) error {
 const keyringKey = "core/keyring"
 
 // Verify reads a whole snapshot from r without restoring it, and returns an
-// error if it is cut short, damaged, or holds no keyring. It cannot tell whether
-// the encrypted values themselves are intact: that takes the vault's key.
+// error if a line is cut short or malformed, or there is no keyring. The format
+// has no entry count, so a file that ends early but exactly between two entries
+// passes: catching that is up to the transfer, which must fail when it is cut
+// off. Nor can it tell whether the encrypted values are intact, which takes the
+// vault's key.
 func Verify(r io.Reader) error {
 	br := bufio.NewReader(r)
 	line, err := br.ReadString('\n')

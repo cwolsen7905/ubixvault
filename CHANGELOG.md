@@ -13,8 +13,8 @@ All notable changes to uBixVault are documented here. The format is based on
   failed run erased the previous backup. And when storage failed part way through,
   the server ended the response normally, so a partial snapshot was reported as
   saved. The server now breaks the connection, and the CLI writes to a temporary
-  file, checks it (complete, and holding the keyring), and only then gives it the
-  final name. Snapshot files are now readable by their owner only.
+  file, checks it (every line well formed, and the keyring there), and only then
+  gives it the final name. Snapshot files are now readable by their owner only.
 - **Backup pods no longer match the chart's PodDisruptionBudget,** which cannot size
   a Job and would block node drains.
 - The chart README's backup token expired after 32 days, and backups with it; its
