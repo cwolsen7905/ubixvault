@@ -6,6 +6,13 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- **A revoked token stays revoked.** A renewal in progress while the token was
+  being revoked could write it back, and a child token created at that moment
+  could outlive its revoked parent. Revocation now waits for either, and a token
+  that has just been revoked can no longer create children.
+
 ### Fixed
 
 - **KV check-and-set works.** A write's `options.cas` was accepted and ignored, so
