@@ -160,7 +160,7 @@ func runServer(args []string) error {
 	lockoutDuration := fs.Duration("login-lockout-duration", lockout.Default().Duration, "how long an account stays locked")
 	lockoutReset := fs.Duration("login-lockout-reset", lockout.Default().Reset, "how long after the last wrong password the count starts over")
 	rateTrustFwd := fs.Bool("rate-limit-trust-forwarded", false,
-		"key rate limits by X-Forwarded-For (enable only behind a trusted proxy)")
+		"key rate limits by the last X-Forwarded-For address, the one your proxy adds (enable only if clients cannot bypass the proxy)")
 	logTLSAborts := fs.Bool("log-tls-handshake-aborts", false,
 		"log every TLS handshake the client abandons (e.g. TCP health checks); by default they are counted and summarized every 5m")
 	maxTokenTTL := fs.Duration("max-token-ttl", token.DefaultMaxTTL,

@@ -6,6 +6,25 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Security
+
+- **Rate limits behind a proxy could be evaded.** With `-rate-limit-trust-forwarded`
+  (chart `rateLimit.trustForwarded`, on by default once rate limiting is enabled),
+  clients were told apart by the *first* `X-Forwarded-For` address. Behind a proxy that
+  adds to that header rather than replacing it, such as HAProxy's `option forwardfor`,
+  a caller could send a new made-up address with each request and never be limited.
+  The *last* address, the one the proxy adds, now counts. ingress-nginx replaces the
+  header by default and was not affected. **With two proxies in a row, check that the
+  inner one passes on the real client,** or clients will share a limit.
+
+### Fixed
+
+- **Raft (experimental): a joining replica is promoted while writes continue.** The
+  leader compared the replica's last report, up to a second old, with its own newest
+  entry. Above about 16 entries a second a replica that kept up could look behind
+  forever and never get its vote, which left the cluster one failure closer to
+  losing its quorum.
+
 ### Added
 
 - **Login lockout, on by default** (ADR D-028). Five wrong passwords in a row lock that

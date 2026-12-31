@@ -254,15 +254,16 @@ func standbyEndpoint(path string) bool {
 	}
 }
 
-// clientKey identifies the caller for rate limiting: the direct peer IP, or the
-// leftmost X-Forwarded-For entry when trustForwarded is set (behind a proxy).
+// clientKey identifies the caller for rate limiting: the direct peer's IP, or, when
+// trustForwarded is set, the last X-Forwarded-For address. The last one is what the
+// proxy in front of the vault added; everything before it is whatever the caller
+// sent, so using that would let a caller pick a new identity for each request.
 func (h *Handler) clientKey(r *http.Request) string {
 	if h.trustForwarded {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			if i := strings.IndexByte(xff, ','); i >= 0 {
-				return strings.TrimSpace(xff[:i])
-			}
-			return strings.TrimSpace(xff)
+		// A proxy may add its own header line instead of extending the caller's.
+		xff := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+		if last := strings.TrimSpace(xff[strings.LastIndexByte(xff, ',')+1:]); last != "" {
+			return last
 		}
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {

@@ -690,7 +690,11 @@ A count that climbs with request volume means a client is logging in per request
 - Consider **rate limiting** (`-rate-limit <req/s>`) to blunt brute-force against
   unseal shares and tokens. Behind a proxy, add `-rate-limit-trust-forwarded`
   (chart: `rateLimit.trustForwarded`) so limits key on the real client rather
-  than the proxy IP. Health, metrics, and the console are exempt.
+  than the proxy IP. The **last** address in `X-Forwarded-For` counts, the one your
+  proxy adds; with two proxies in a row that is the first proxy, so have the inner
+  one pass on the real client. Anyone who can reach the vault without the proxy can
+  write the header themselves: block that path, or leave the setting off. Health,
+  metrics, and the console are exempt.
 - **Pass secrets by environment, not flags.** The auto-unseal KEK and the
   transit-seal token accept flags for convenience, but a value on the command
   line is visible in the process list (`ps`). Prefer the environment variables

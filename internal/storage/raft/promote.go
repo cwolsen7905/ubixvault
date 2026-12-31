@@ -49,8 +49,8 @@ func (b *Backend) AppliedIndex() uint64 { return b.r.AppliedIndex() }
 
 // Promotion tunes [Backend.RunPromotion]. Zero fields take the defaults.
 type Promotion struct {
-	// Threshold is how many entries a non-voter may trail the leader and still
-	// count as caught up. Default 16.
+	// Threshold is how many entries a non-voter may be short of what the leader
+	// had at the node's previous report and still count as caught up. Default 16.
 	Threshold uint64
 	// Stabilization is how long it must stay within Threshold. Default 10s.
 	Stabilization time.Duration
@@ -61,8 +61,10 @@ type Promotion struct {
 }
 
 type appliedReport struct {
-	index uint64
-	at    time.Time
+	index  uint64
+	leader uint64 // the leader's last index when this report arrived
+	want   uint64 // the index this report is measured against
+	at     time.Time
 }
 
 type promoter struct {
@@ -80,7 +82,17 @@ func (b *Backend) ReportApplied(id string, index uint64) {
 	if b.promo.reports == nil {
 		b.promo.reports = map[string]appliedReport{}
 	}
-	b.promo.reports[id] = appliedReport{index: index, at: time.Now()}
+	// Measure the node against what the leader had one report earlier: that leaves
+	// it the time between two reports to apply those entries, at any write rate.
+	// Comparing with the leader's index at evaluation time would make a node that
+	// keeps up look behind for as long as writes continue. So a node that stops
+	// passes once more and fails the report after; Stabilization must span several.
+	r := appliedReport{index: index, leader: b.r.LastIndex(), at: time.Now()}
+	r.want = r.leader
+	if prev, ok := b.promo.reports[id]; ok {
+		r.want = prev.leader
+	}
+	b.promo.reports[id] = r
 }
 
 // RunPromotion promotes non-voters to voters once they have stayed caught up
@@ -141,7 +153,6 @@ func (b *Backend) promoteOnce(p Promotion, now time.Time, onPromote func(string)
 	if err != nil {
 		return
 	}
-	leaderIdx := b.r.LastIndex()
 	seen := map[string]bool{}
 	for _, s := range servers {
 		if s.Voter {
@@ -150,9 +161,12 @@ func (b *Backend) promoteOnce(p Promotion, now time.Time, onPromote func(string)
 		seen[s.ID] = true
 		rep, ok := st.reports[s.ID]
 		fresh := ok && now.Sub(rep.at) <= p.MaxReportAge
-		behind := leaderIdx > rep.index && leaderIdx-rep.index > p.Threshold
+		behind := rep.want > rep.index && rep.want-rep.index > p.Threshold
 		if !fresh || behind {
 			delete(st.caughtUp, s.ID)
+			if !fresh {
+				delete(st.reports, s.ID) // too old to measure the next report against
+			}
 			continue
 		}
 		since, ok := st.caughtUp[s.ID]
