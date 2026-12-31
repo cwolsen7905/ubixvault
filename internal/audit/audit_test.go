@@ -242,6 +242,12 @@ func TestReopenAfterRotation(t *testing.T) {
 		t.Fatalf("rotated = %v, current = %v", old, now)
 	}
 
+	// Trouble closing the old file is not a failed reopen: the new one is in use.
+	_ = d.f.Close()
+	if err := d.Reopen(); err != nil {
+		t.Fatalf("Reopen with the old file already closed: %v", err)
+	}
+
 	// A path that cannot be opened leaves the device writing where it was.
 	d.path = filepath.Join(dir, "missing", "audit.log")
 	if err := d.Reopen(); err == nil {

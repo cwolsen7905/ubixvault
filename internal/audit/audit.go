@@ -175,8 +175,8 @@ func (d *FileDevice) Reopen() error {
 	old := d.f
 	d.f, d.w = f, f
 	d.mu.Unlock()
-	if err := old.Close(); err != nil {
-		return fmt.Errorf("audit: close the old log: %w", err)
+	if err := old.Close(); err != nil { // the move is done, so this is not a failure to reopen
+		log.Printf("audit: closing the old log after moving to the new one: %v", err)
 	}
 	return nil
 }
