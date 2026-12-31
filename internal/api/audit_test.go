@@ -275,3 +275,21 @@ func TestCreatedTokenDisplayName(t *testing.T) {
 		}
 	}
 }
+
+// The failure count is the only lasting sign that one of two outputs has a gap, so
+// check it where it is scraped.
+func TestAuditFailuresAreInMetrics(t *testing.T) {
+	works, err := audit.NewFileDevice(filepath.Join(t.TempDir(), "audit.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(core.New(storage.NewMemoryBackend()), WithAudit(audit.NewBroker(works, brokenDevice{})))
+	if rec := do(t, h, "GET", "/v1/sys/seal-status", ""); rec.Code != http.StatusOK {
+		t.Fatalf("with one working output = %d, want 200", rec.Code)
+	}
+	// One request entry and one response entry were lost.
+	const want = `ubixvault_audit_failures_total{device="other"} 2`
+	if body := do(t, h, "GET", "/v1/sys/metrics", "").Body.String(); !strings.Contains(body, want) {
+		t.Fatalf("metrics lack %q:\n%s", want, body)
+	}
+}
