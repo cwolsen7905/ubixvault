@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -769,27 +770,32 @@ func operatorSnapshot(args []string) error {
 func operatorSnapshotSave(args []string) error {
 	fs := flag.NewFlagSet("operator snapshot save", flag.ExitOnError)
 	cc := registerClientFlags(fs, true)
+	keep := fs.Int("keep", 0, "keep a history: add the time to each file name and delete all but the newest N (0: write exactly <file>)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	path := fs.Arg(0)
-	if path == "" {
-		return fmt.Errorf("usage: operator snapshot save [-address URL] [-token T] <file>")
+	if path == "" || *keep < 0 {
+		return fmt.Errorf("usage: operator snapshot save [-address URL] [-token T] [-keep N] <file>")
 	}
-	f, err := os.Create(path) //nolint:gosec // G304: operator-provided output path
-	if err != nil {
-		return fmt.Errorf("create %q: %w", path, err)
-	}
-	defer func() { _ = f.Close() }()
-
 	c, err := cc.newClient()
 	if err != nil {
 		return err
 	}
-	if err := c.Snapshot(context.Background(), f); err != nil {
+	saved, err := saveSnapshotFile(path, *keep, time.Now(), func(w io.Writer) error {
+		return c.Snapshot(context.Background(), w)
+	})
+	if err != nil {
 		return err
 	}
-	fmt.Printf("snapshot written to %s\n", path)
+	fmt.Printf("snapshot written to %s\n", saved)
+	if *keep > 0 {
+		deleted, err := pruneSnapshots(path, *keep)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d older snapshot(s) deleted, keeping %d\n", deleted, *keep)
+	}
 	return nil
 }
 

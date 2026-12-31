@@ -45,6 +45,46 @@ func Write(ctx context.Context, b storage.Backend, w io.Writer) error {
 	return nil
 }
 
+// keyringKey is an entry every initialized vault has, and without which no
+// restored copy can be unsealed.
+const keyringKey = "core/keyring"
+
+// Verify reads a whole snapshot from r without restoring it, and returns an
+// error if a line is cut short or malformed, or there is no keyring. The format
+// has no entry count, so a file that ends early but exactly between two entries
+// passes: catching that is up to the transfer, which must fail when it is cut
+// off. Nor can it tell whether the encrypted values are intact, which takes the
+// vault's key.
+func Verify(r io.Reader) error {
+	br := bufio.NewReader(r)
+	line, err := br.ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("snapshot: read header: %w", err)
+	}
+	if got := line[:len(line)-1]; got != header {
+		return fmt.Errorf("snapshot: unrecognized format %q", got)
+	}
+	dec := json.NewDecoder(br)
+	dec.DisallowUnknownFields()
+	keyring := false
+	for {
+		var e entry
+		if err := dec.Decode(&e); err == io.EOF {
+			break
+		} else if err != nil {
+			return fmt.Errorf("snapshot: decode entry: %w", err)
+		}
+		if e.Key == "" {
+			return fmt.Errorf("snapshot: entry without a key")
+		}
+		keyring = keyring || e.Key == keyringKey
+	}
+	if !keyring {
+		return fmt.Errorf("snapshot: no keyring in it")
+	}
+	return nil
+}
+
 // Restore reads a snapshot from r and writes every entry into b. The caller is
 // responsible for restoring into a fresh/appropriate backend; existing keys with
 // the same names are overwritten.

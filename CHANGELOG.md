@@ -8,6 +8,8 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ### Added
 
+- **Backup history:** `operator snapshot save -keep N` and the chart's `backup.keep`
+  keep the newest N timestamped snapshots.
 - **Revoke or look up a token without having it** (ADR D-026). Every token has an
   `accessor`, shown at login and lookup, that identifies it but cannot be used as
   it; tokens issued by earlier versions have one too. New, as in Vault:
@@ -26,6 +28,17 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ### Fixed
 
+- **A failed backup no longer destroys or passes for a good one.** `operator
+  snapshot save` emptied the target file before it asked for the snapshot, so a
+  failed run erased the previous backup. And when storage failed part way through,
+  the server ended the response normally, so a partial snapshot was reported as
+  saved. The server now breaks the connection, and the CLI writes to a temporary
+  file, checks it (every line well formed, and the keyring there), and only then
+  gives it the final name. Snapshot files are now readable by their owner only.
+- **Backup pods no longer match the chart's PodDisruptionBudget,** which cannot size
+  a Job and would block node drains.
+- The chart README's backup token expired after 32 days, and backups with it; its
+  example now sets a one-year `ttl`. **If you followed it, replace your token.**
 - **KV check-and-set works.** A write's `options.cas` was accepted and ignored, so
   a client that asked not to overwrite a newer version got a success and
   overwrote it. Now the write goes ahead only if `cas` is the secret's current
