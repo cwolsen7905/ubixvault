@@ -25,6 +25,7 @@ const snapshotTimeFormat = "20060102T150405Z"
 // With keep > 0 each snapshot gets its own file, named path with now's time before
 // the extension, and after a successful save only the newest keep remain.
 func saveSnapshotFile(path string, keep int, now time.Time, fetch func(io.Writer) error) (string, error) {
+	partial := "." + filepath.Base(path) + ".partial-"
 	if keep > 0 {
 		base, ext := splitExt(path)
 		path = base + "-" + now.UTC().Format(snapshotTimeFormat) + ext
@@ -32,7 +33,8 @@ func saveSnapshotFile(path string, keep int, now time.Time, fetch func(io.Writer
 		return path, writeSnapshotStream(path, fetch) // a pipe or /dev/stdout: nothing to replace
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".partial-*") // mode 0600
+	removeStalePartials(filepath.Dir(path), partial, now)
+	tmp, err := os.CreateTemp(filepath.Dir(path), partial+"*") // mode 0600
 	if err != nil {
 		return "", fmt.Errorf("create snapshot file: %w", err)
 	}
@@ -59,6 +61,27 @@ func saveSnapshotFile(path string, keep int, now time.Time, fetch func(io.Writer
 		return "", fmt.Errorf("write snapshot: %w", err)
 	}
 	return path, nil
+}
+
+// stalePartialAge is how old an unfinished snapshot must be before it counts as left
+// behind by a run that was killed, rather than one still going.
+const stalePartialAge = 24 * time.Hour
+
+// removeStalePartials deletes the unfinished files of killed runs, which would
+// otherwise fill the volume. It is best effort: a backup must not fail over it.
+func removeStalePartials(dir, prefix string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), prefix) || !e.Type().IsRegular() {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && now.Sub(fi.ModTime()) > stalePartialAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 func writeSnapshotStream(path string, fetch func(io.Writer) error) error {
