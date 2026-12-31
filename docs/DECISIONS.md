@@ -854,4 +854,5 @@ includes: a secret ID is random and too long to guess.
 
 **Trade-off / follow-up:** anyone who knows a username can keep it locked. An
 administrator can unlock it, and should have another way in. A restart or failover
-forgets the counts, which gives a guesser another five tries.
+forgets the counts, which gives a guesser another five tries. With more than
+100,000 names failing at once, the ones with the fewest failures are dropped first.

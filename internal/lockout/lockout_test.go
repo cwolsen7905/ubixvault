@@ -113,6 +113,8 @@ func TestMemoryIsBounded(t *testing.T) {
 	for range 3 {
 		g.Failed("userpass", "victim")
 	}
+	g.Failed("userpass", "target") // two of the three guesses that lock it
+	g.Failed("userpass", "target")
 	for i := range 500 {
 		g.Failed("userpass", fmt.Sprint("name", i))
 	}
@@ -121,6 +123,10 @@ func TestMemoryIsBounded(t *testing.T) {
 	}
 	if g.Allowed("userpass", "victim") {
 		t.Fatal("made-up names pushed out a locked account")
+	}
+	g.Failed("userpass", "target")
+	if g.Allowed("userpass", "target") {
+		t.Fatal("made-up names made the vault forget the guesses against an account")
 	}
 	g.Failed("userpass", strings.Repeat("x", 1<<20))
 	for k := range g.entries {

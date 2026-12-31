@@ -185,7 +185,7 @@ func (g *Guard) expired(e *entry, now time.Time) bool {
 }
 
 // makeRoom keeps the map under its bound. When it is full of live entries it drops
-// one, unlocked if it can find one quickly.
+// one.
 func (g *Guard) makeRoom(now time.Time) {
 	if len(g.entries) < g.max {
 		return
@@ -201,13 +201,28 @@ func (g *Guard) makeRoom(now time.Time) {
 			return
 		}
 	}
+	// Of a sample, drop the one least like a guesser at work: not locked, then the
+	// fewest failures, then the oldest. Made-up names have one failure each.
 	var victim key
+	var worst *entry
 	tries := 0
 	for k, e := range g.entries { // random order
-		victim = k
-		if tries++; e.until.IsZero() || tries == 100 {
+		if worst == nil || lessWorthKeeping(e, worst) {
+			victim, worst = k, e
+		}
+		if tries++; tries == 100 {
 			break
 		}
 	}
 	delete(g.entries, victim)
+}
+
+func lessWorthKeeping(a, b *entry) bool {
+	if a.until.IsZero() != b.until.IsZero() {
+		return a.until.IsZero()
+	}
+	if a.failures != b.failures {
+		return a.failures < b.failures
+	}
+	return a.last.Before(b.last)
 }
