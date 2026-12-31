@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -66,6 +67,29 @@ func main() {
 	}
 }
 
+// reopenOnHangup reopens the audit log each time the process gets a SIGHUP, which
+// is how log rotation tells it that the file was renamed. The function it
+// returns stops that.
+func reopenOnHangup(device *audit.FileDevice) (stop func()) {
+	hup, done := make(chan os.Signal, 1), make(chan struct{})
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		for {
+			select {
+			case <-hup:
+				if err := device.Reopen(); err != nil {
+					log.Printf("could not reopen the audit log, still writing to the old file: %v", err)
+				} else {
+					log.Printf("audit log reopened")
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() { signal.Stop(hup); close(done) }
+}
+
 func usage() {
 	fmt.Printf("uBixVault %s\n\n", version)
 	fmt.Println("usage: ubixvault <command> [flags]")
@@ -95,7 +119,8 @@ func runServer(args []string) error {
 		"MySQL/MariaDB DSN for -storage mysql (or $UBIXVAULT_STORAGE_DSN)")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate file (enables HTTPS)")
 	tlsKey := fs.String("tls-key", "", "TLS private key file")
-	auditLog := fs.String("audit-log", "", "path to an audit log file (enables fail-closed audit logging)")
+	auditLog := fs.String("audit-log", "", "path to an audit log file (enables fail-closed audit logging; reopened on SIGHUP)")
+	auditStdout := fs.Bool("audit-stdout", false, "write audit entries to standard output (enables fail-closed audit logging; may be combined with -audit-log)")
 	autoUnsealKey := fs.String("auto-unseal-key", os.Getenv("UBIXVAULT_AUTO_UNSEAL_KEY"),
 		"hex-encoded 32-byte key-encryption key; enables auto-unseal (or set $UBIXVAULT_AUTO_UNSEAL_KEY)")
 	devNoTLS := fs.Bool("dev-no-tls", false, "allow serving plaintext HTTP on a non-loopback address (INSECURE)")
@@ -293,15 +318,24 @@ func runServer(args []string) error {
 		})
 		opts = append(opts, api.WithForwarder(forwarder))
 	}
+	var auditDevices []audit.Device
 	if *auditLog != "" {
 		device, err := audit.NewFileDevice(*auditLog)
 		if err != nil {
 			return fmt.Errorf("open audit log: %w", err)
 		}
-		broker := audit.NewBroker(device)
+		defer reopenOnHangup(device)()
+		auditDevices = append(auditDevices, device)
+		log.Printf("audit logging to %s", *auditLog)
+	}
+	if *auditStdout {
+		auditDevices = append(auditDevices, audit.NewStreamDevice("stdout", os.Stdout))
+		log.Printf("audit logging to standard output")
+	}
+	if len(auditDevices) > 0 {
+		broker := audit.NewBroker(auditDevices...)
 		defer func() { _ = broker.Close() }()
 		opts = append(opts, api.WithAudit(broker))
-		log.Printf("audit logging to %s", *auditLog)
 	}
 
 	var limiter *ratelimit.Limiter
@@ -769,27 +803,32 @@ func operatorSnapshot(args []string) error {
 func operatorSnapshotSave(args []string) error {
 	fs := flag.NewFlagSet("operator snapshot save", flag.ExitOnError)
 	cc := registerClientFlags(fs, true)
+	keep := fs.Int("keep", 0, "keep a history: add the time to each file name and delete all but the newest N (0: write exactly <file>)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	path := fs.Arg(0)
-	if path == "" {
-		return fmt.Errorf("usage: operator snapshot save [-address URL] [-token T] <file>")
+	if path == "" || *keep < 0 {
+		return fmt.Errorf("usage: operator snapshot save [-address URL] [-token T] [-keep N] <file>")
 	}
-	f, err := os.Create(path) //nolint:gosec // G304: operator-provided output path
-	if err != nil {
-		return fmt.Errorf("create %q: %w", path, err)
-	}
-	defer func() { _ = f.Close() }()
-
 	c, err := cc.newClient()
 	if err != nil {
 		return err
 	}
-	if err := c.Snapshot(context.Background(), f); err != nil {
+	saved, err := saveSnapshotFile(path, *keep, time.Now(), func(w io.Writer) error {
+		return c.Snapshot(context.Background(), w)
+	})
+	if err != nil {
 		return err
 	}
-	fmt.Printf("snapshot written to %s\n", path)
+	fmt.Printf("snapshot written to %s\n", saved)
+	if *keep > 0 {
+		deleted, err := pruneSnapshots(path, *keep)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d older snapshot(s) deleted, keeping %d\n", deleted, *keep)
+	}
 	return nil
 }
 

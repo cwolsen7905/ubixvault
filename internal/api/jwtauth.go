@@ -124,7 +124,7 @@ func (h *Handler) jwtLogin(w http.ResponseWriter, r *http.Request) {
 		writeJWTError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tokenAuthResponse(tok))
+	writeIssuedToken(w, r, tok)
 }
 
 func writeJWTError(w http.ResponseWriter, err error) {

@@ -670,8 +670,15 @@ A count that climbs with request volume means a client is logging in per request
   one instance across trust boundaries.
 - Issue **scoped tokens** with least-privilege policies; avoid using the root
   token for routine work.
-- Enable **audit logging** (`-audit-log`) and monitor it; note that a full or
-  unavailable audit sink is fail-closed and will stop the vault from serving.
+- Enable **audit logging**: `-audit-log <file>`, `-audit-stdout`, or both. It is
+  fail-closed: a request that no sink can record is refused, so with only a file, a
+  full disk stops the vault. With both, one that works is enough. Alert on
+  `ubixvault_audit_failures_total`: it means entries are missing from a sink.
+- **Rotate** the audit file by renaming it and sending the server `SIGHUP`, which
+  makes it start a new one (logrotate: `postrotate` with
+  `systemctl kill -s HUP ubixvault`, without `copytruncate`).
+- To act on an entry, take the `accessor` under `auth` (who asked) or `issued` (the
+  token a login gave out) and [revoke it](#10-client-token-hygiene).
 - Consider **rate limiting** (`-rate-limit <req/s>`) to blunt brute-force against
   unseal shares and tokens. Behind a proxy, add `-rate-limit-trust-forwarded`
   (chart: `rateLimit.trustForwarded`) so limits key on the real client rather

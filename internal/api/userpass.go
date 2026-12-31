@@ -92,7 +92,7 @@ func (h *Handler) userpassLogin(w http.ResponseWriter, r *http.Request) {
 		writeUserpassError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tokenAuthResponse(tok))
+	writeIssuedToken(w, r, tok)
 }
 
 func writeUserpassError(w http.ResponseWriter, err error) {

@@ -120,6 +120,9 @@ spec:
             - -audit-log
             - {{ .Values.audit.path | quote }}
             {{- end }}
+            {{- if .Values.audit.stdout }}
+            - -audit-stdout
+            {{- end }}
             {{- if .Values.rateLimit.enabled }}
             - -rate-limit
             - {{ .Values.rateLimit.perSecond | quote }}

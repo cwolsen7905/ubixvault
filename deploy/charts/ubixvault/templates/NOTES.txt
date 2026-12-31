@@ -56,8 +56,8 @@ Service (in-cluster):
 4. The Kubernetes auth method is ready: this release's ServiceAccount is bound to
    system:auth-delegator, so the vault can validate pod ServiceAccount tokens.
 {{- end }}
-{{- if not .Values.audit.enabled }}
+{{- if not (or .Values.audit.enabled .Values.audit.stdout) }}
 
-Note: audit logging is OFF. Enable it (audit.enabled=true, with a dedicated
-volume) for a real deployment — remember it is fail-closed.
+Note: audit logging is OFF. Enable it for a real deployment: audit.stdout=true for
+your log collector, or audit.enabled=true with a dedicated volume.
 {{- end }}

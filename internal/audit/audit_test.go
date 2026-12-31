@@ -174,3 +174,81 @@ func TestBrokerFansOutToAllDevices(t *testing.T) {
 		t.Fatal("entry not written to both devices")
 	}
 }
+
+// flaky is a device that fails while down is set.
+type flaky struct {
+	down bool
+	got  int
+}
+
+func (f *flaky) Name() string { return "flaky" }
+func (f *flaky) Close() error { return nil }
+func (f *flaky) Log(context.Context, *Entry) error {
+	if f.down {
+		return errors.New("down")
+	}
+	f.got++
+	return nil
+}
+
+func TestOneWorkingDeviceIsEnough(t *testing.T) {
+	ctx := context.Background()
+	a, b := &flaky{}, &flaky{}
+	failures := 0
+	br := NewBroker(a, b)
+	br.OnFailure(func(device string) {
+		if device != "flaky" {
+			t.Errorf("device = %q", device)
+		}
+		failures++
+	})
+	for _, tc := range []struct {
+		aDown, bDown, wantErr bool
+	}{{false, false, false}, {true, false, false}, {false, true, false}, {true, true, true}, {false, false, false}} {
+		a.down, b.down = tc.aDown, tc.bDown
+		if err := br.LogRequest(ctx, &Entry{}); (err != nil) != tc.wantErr {
+			t.Fatalf("a down %v, b down %v: err = %v", tc.aDown, tc.bDown, err)
+		}
+	}
+	if a.got != 3 || b.got != 3 || failures != 4 {
+		t.Fatalf("a recorded %d, b recorded %d, failures %d; want 3, 3, 4", a.got, b.got, failures)
+	}
+}
+
+func TestReopenAfterRotation(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path, rotated := filepath.Join(dir, "audit.log"), filepath.Join(dir, "audit.log.1")
+	d, err := NewFileDevice(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	write := func(p string) {
+		if err := d.Log(ctx, &Entry{Path: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one")
+	if err := os.Rename(path, rotated); err != nil {
+		t.Fatal(err)
+	}
+	write("two") // until told, it follows the renamed file: nothing is lost
+	if err := d.Reopen(); err != nil {
+		t.Fatal(err)
+	}
+	write("three")
+	if old, now := readLines(t, rotated), readLines(t, path); len(old) != 2 || len(now) != 1 || now[0]["path"] != "three" {
+		t.Fatalf("rotated = %v, current = %v", old, now)
+	}
+
+	// A path that cannot be opened leaves the device writing where it was.
+	d.path = filepath.Join(dir, "missing", "audit.log")
+	if err := d.Reopen(); err == nil {
+		t.Fatal("reopening an impossible path succeeded")
+	}
+	write("four")
+	if got := readLines(t, path); len(got) != 2 {
+		t.Fatalf("after a failed reopen: %v", got)
+	}
+}

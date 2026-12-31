@@ -147,6 +147,9 @@ func NewHandler(c *core.Core, opts ...Option) *Handler {
 	}
 	// Quota manager reports denials to the metrics registry created above.
 	h.quotas = quota.New(c.Barrier(), h.metrics.ObserveQuotaExceeded)
+	if h.audit != nil {
+		h.audit.OnFailure(h.metrics.ObserveAuditFailure)
+	}
 	// Route auth-method logins through the identity resolver so their tokens carry
 	// an entity (auto-created on first login) and pick up the entity's policies.
 	c.Tokens().SetAliaser(h.identity)

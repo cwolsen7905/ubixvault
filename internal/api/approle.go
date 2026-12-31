@@ -116,7 +116,7 @@ func (h *Handler) approleLogin(w http.ResponseWriter, r *http.Request) {
 		writeAppRoleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tokenAuthResponse(tok))
+	writeIssuedToken(w, r, tok)
 }
 
 // parseOptionalDuration parses an optional duration string, writing a 400 and

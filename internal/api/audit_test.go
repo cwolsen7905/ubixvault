@@ -181,3 +181,97 @@ func TestAuditTokenHMACStableAcrossRestartAndSeal(t *testing.T) {
 		t.Fatalf("token_hmac after seal/unseal = %v, want %v", got, first)
 	}
 }
+
+// entriesFor returns the request and response entries of the last call to path.
+func entriesFor(t *testing.T, logPath, path string) (req, resp map[string]any) {
+	t.Helper()
+	for _, l := range auditLines(t, logPath) {
+		if l["path"] == path {
+			if l["type"] == "request" {
+				req, resp = l, nil
+			} else {
+				resp = l
+			}
+		}
+	}
+	if req == nil || resp == nil || req["request_id"] == "" || req["request_id"] != resp["request_id"] {
+		t.Fatalf("%s: request %v, response %v", path, req, resp)
+	}
+	return req, resp
+}
+
+func TestAuditSaysWho(t *testing.T) {
+	h, root, logPath := auditedHandler(t)
+	setPolicy(t, h, root, "reader", `{"path":{"secret/data/ok":{"capabilities":["read"]}}}`)
+	if rec := doAuth(t, h, "POST", "/v1/auth/userpass/users/alice", `{"password":"correct horse battery","policies":["reader"]}`, root); rec.Code >= 300 {
+		t.Fatalf("create user = %d %s", rec.Code, rec.Body.String())
+	}
+	if req, _ := entriesFor(t, logPath, "auth/userpass/users/alice"); req["auth"].(map[string]any)["display_name"] != "root" {
+		t.Fatalf("root's entry = %v", req)
+	}
+
+	// A login: nobody on the way in, alice's new token on the way out.
+	rec := do(t, h, "POST", "/v1/auth/userpass/login/alice", `{"password":"correct horse battery"}`)
+	login := decode[map[string]any](t, rec)["auth"].(map[string]any)
+	tok, accessor := login["client_token"].(string), login["accessor"].(string)
+	req, resp := entriesFor(t, logPath, "auth/userpass/login/alice")
+	issued, _ := resp["issued"].(map[string]any)
+	if req["auth"] != nil || issued["display_name"] != "userpass-alice" || issued["accessor"] != accessor || issued["entity_id"] == nil {
+		t.Fatalf("login: request %v, response %v", req, resp)
+	}
+
+	// Her requests, allowed and denied, carry the same accessor.
+	for path, want := range map[string]float64{"secret/data/ok": 404, "secret/data/no": 403} {
+		doAuth(t, h, "GET", "/v1/"+path, "", tok)
+		req, resp := entriesFor(t, logPath, path)
+		for _, e := range []map[string]any{req, resp} {
+			who, _ := e["auth"].(map[string]any)
+			if who["accessor"] != accessor || who["display_name"] != "userpass-alice" || who["policies"].([]any)[0] != "reader" {
+				t.Fatalf("%s: auth = %v", path, who)
+			}
+		}
+		if resp["status_code"] != want {
+			t.Fatalf("%s: status = %v, want %v", path, resp["status_code"], want)
+		}
+	}
+
+	// A bad token is logged, without an identity, and refused.
+	if rec := doAuth(t, h, "GET", "/v1/secret/data/bad", "", "uv.nope"); rec.Code != http.StatusForbidden {
+		t.Fatalf("bad token = %d", rec.Code)
+	}
+	if req, _ := entriesFor(t, logPath, "secret/data/bad"); req["auth"] != nil {
+		t.Fatalf("bad token's entry = %v", req)
+	}
+
+	// The accessor in the log is all it takes to revoke her token.
+	if rec := doAuth(t, h, "POST", "/v1/auth/token/revoke-accessor", `{"accessor":"`+accessor+`"}`, root); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke = %d", rec.Code)
+	}
+	if rec := doAuth(t, h, "GET", "/v1/secret/data/ok", "", tok); rec.Code != http.StatusForbidden {
+		t.Fatalf("after revoke = %d", rec.Code)
+	}
+	raw, _ := os.ReadFile(logPath) //nolint:gosec // G304: test path from t.TempDir()
+	for _, secret := range []string{tok, root, "correct horse"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatal("a credential is in the audit log")
+		}
+	}
+}
+
+func TestCreatedTokenDisplayName(t *testing.T) {
+	h, root := unsealedHandler(t)
+	for asked, want := range map[string]string{
+		"":                       "token",
+		"backup":                 "token-backup",
+		"x\n{\"type\": 1}":       "token-x-type-1",
+		"!!!":                    "token",
+		strings.Repeat("a", 500): "token-" + strings.Repeat("a", 128),
+	} {
+		body, _ := json.Marshal(map[string]any{"policies": []string{"p"}, "display_name": asked})
+		tok := tokenWith(t, h, root, string(body))
+		data := decode[map[string]any](t, doAuth(t, h, "GET", "/v1/auth/token/lookup-self", "", tok))["data"].(map[string]any)
+		if data["display_name"] != want {
+			t.Errorf("display_name %q gave %v, want %q", asked, data["display_name"], want)
+		}
+	}
+}

@@ -196,8 +196,9 @@ Things to know:
   validate pod ServiceAccount tokens via TokenReview.
 - **TLS.** With `tls.enabled` (default) the server serves HTTPS from a mounted
   Secret. Disabling TLS requires `devNoTLS=true` and is INSECURE.
-- **Audit is off by default** and fail-closed: enable it with a dedicated volume
-  (`audit.enabled=true`), never sharing the data disk.
+- **Audit is off by default** and fail-closed. `audit.stdout=true` sends entries to the
+  cluster's log collector; `audit.enabled=true` writes a file on a dedicated volume,
+  never the data disk. With both, one that works is enough.
 - **Ingress is optional and encrypted end to end.** When `ingress.enabled`, the
   Ingress is annotated `backend-protocol: HTTPS` so ingress-nginx re-encrypts to
   the vault (which serves HTTPS) — the ingress never sees plaintext secrets. A
@@ -236,6 +237,7 @@ Things to know:
 | `tls.existingSecret` | `""` | `kubernetes.io/tls` Secret to mount. |
 | `tls.certManager.enabled` | `false` | Issue the cert via cert-manager instead. |
 | `devNoTLS` | `false` | Allow plaintext on a non-loopback address (INSECURE). |
+| `audit.stdout` | `false` | Audit entries on standard output. |
 | `audit.enabled` | `false` | Fail-closed audit log; use a dedicated volume. |
 | `kubernetesAuth.enabled` | `true` | Bind SA to `system:auth-delegator`. |
 | `service.type` / `.port` | `ClusterIP` / `8200` | In-cluster Service. |
@@ -286,9 +288,10 @@ kubectl -n ubixvault-prod exec -it vault-ubixvault-0 -- \
 
 A CronJob runs `operator snapshot save` against the running vault on a schedule
 and writes the snapshot to a **separate PVC** — put it on a network-backed
-`storageClass` so the backup survives loss of the vault's node. This keeps the
-latest snapshot (timestamped history + object-storage upload are a planned
-follow-up).
+`storageClass` so the backup survives loss of the vault's node. Set
+`backup.keep` to keep that many timestamped snapshots; by default only the latest
+is kept. Each snapshot is checked before it replaces or joins the others, so a
+failed run leaves them as they were. (Object-storage upload is a planned follow-up.)
 
 It needs a token authorized for `sys/snapshot`. Create a least-privilege policy
 and token, then a Secret:
@@ -301,9 +304,10 @@ EOF
 curl -sf -H "X-Vault-Token: $ROOT" -X PUT \
   "$VAULT/v1/sys/policies/acl/backup" --data @backup.json
 
-# 2. A token bound to that policy.
+# 2. A token bound to that policy. Give it a long ttl: the default is 32 days, after
+#    which every backup fails. Note the date and replace it before then.
 TOKEN=$(curl -sf -H "X-Vault-Token: $ROOT" -X POST \
-  "$VAULT/v1/auth/token/create" -d '{"policies":["backup"]}' \
+  "$VAULT/v1/auth/token/create" -d '{"policies":["backup"],"ttl":"8760h"}' \
   | jq -r .auth.client_token)
 
 # 3. A Secret the CronJob reads.
@@ -318,6 +322,7 @@ helm upgrade vault ./deploy/charts/ubixvault \
   --reuse-values \
   --set backup.enabled=true \
   --set backup.tokenSecret=uv-backup-token \
+  --set backup.keep=28 \
   --set backup.schedule="0 */6 * * *" \
   --set backup.persistence.storageClass=<network-backed-class>
 ```

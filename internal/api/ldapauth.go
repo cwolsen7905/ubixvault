@@ -142,7 +142,7 @@ func (h *Handler) ldapLogin(w http.ResponseWriter, r *http.Request) {
 		writeLDAPError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, tokenAuthResponse(tok))
+	writeIssuedToken(w, r, tok)
 }
 
 func writeLDAPError(w http.ResponseWriter, err error) {

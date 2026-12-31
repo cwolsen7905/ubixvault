@@ -21,6 +21,7 @@ type Metrics struct {
 	mu            sync.Mutex
 	requests      map[int]uint64    // HTTP requests by status code
 	quotaExceeded map[string]uint64 // rate-limit quota denials by quota name
+	auditFailures map[string]uint64 // entries an audit device could not record, by device
 	gauges        []gauge           // gathered at scrape time, in registration order
 }
 
@@ -33,7 +34,7 @@ type gauge struct {
 
 // New returns an empty registry.
 func New() *Metrics {
-	return &Metrics{requests: make(map[int]uint64), quotaExceeded: make(map[string]uint64)}
+	return &Metrics{requests: make(map[int]uint64), quotaExceeded: make(map[string]uint64), auditFailures: make(map[string]uint64)}
 }
 
 // RegisterGauge adds a gauge whose value is read from fn each time metrics are
@@ -56,6 +57,13 @@ func (m *Metrics) ObserveRequest(code int) {
 func (m *Metrics) ObserveQuotaExceeded(name string) {
 	m.mu.Lock()
 	m.quotaExceeded[name]++
+	m.mu.Unlock()
+}
+
+// ObserveAuditFailure records one entry the named audit device could not record.
+func (m *Metrics) ObserveAuditFailure(device string) {
+	m.mu.Lock()
+	m.auditFailures[device]++
 	m.mu.Unlock()
 }
 
@@ -96,6 +104,20 @@ func (m *Metrics) WriteProm(w io.Writer) {
 		sort.Strings(quotas)
 		for _, q := range quotas {
 			_, _ = fmt.Fprintf(w, "%s{quota=\"%s\"} %d\n", name, escapeLabelValue(q), m.quotaExceeded[q])
+		}
+	}
+
+	if len(m.auditFailures) > 0 {
+		const name = "ubixvault_audit_failures_total"
+		_, _ = fmt.Fprintf(w, "# HELP %s Total audit entries a device could not record, by device.\n", name)
+		_, _ = fmt.Fprintf(w, "# TYPE %s counter\n", name)
+		devices := make([]string, 0, len(m.auditFailures))
+		for d := range m.auditFailures {
+			devices = append(devices, d)
+		}
+		sort.Strings(devices)
+		for _, d := range devices {
+			_, _ = fmt.Fprintf(w, "%s{device=\"%s\"} %d\n", name, escapeLabelValue(d), m.auditFailures[d])
 		}
 	}
 }
