@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/cwolsen7905/ubixvault/internal/audit"
 	"github.com/cwolsen7905/ubixvault/internal/core"
 	"github.com/cwolsen7905/ubixvault/internal/storage"
 )
@@ -59,6 +61,29 @@ func (s *failingStorage) Get(ctx context.Context, key string) (*storage.Entry, e
 	return s.Backend.Get(ctx, key)
 }
 
+// statusLog is an audit device that keeps the status of each response.
+type statusLog struct {
+	mu       sync.Mutex
+	statuses []int
+}
+
+func (l *statusLog) Log(_ context.Context, e *audit.Entry) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e.StatusCode != 0 {
+		l.statuses = append(l.statuses, e.StatusCode)
+	}
+	return nil
+}
+
+func (l *statusLog) Close() error { return nil }
+
+func (l *statusLog) last() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.statuses[len(l.statuses)-1]
+}
+
 // A snapshot that fails part way must reach the client as an error, not as a
 // short file with a 200.
 func TestSnapshotFailingPartWayBreaksTheConnection(t *testing.T) {
@@ -73,8 +98,9 @@ func TestSnapshotFailingPartWayBreaksTheConnection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
+			log := &statusLog{}
 			back := &failingStorage{Backend: storage.NewMemoryBackend(), key: "zz"}
-			srv := httptest.NewServer(NewHandler(core.New(back)))
+			srv := httptest.NewServer(NewHandler(core.New(back), WithAudit(audit.NewBroker(log))))
 			defer srv.Close()
 			call := func(path, body, tok string) *http.Response {
 				req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+path, strings.NewReader(body))
@@ -106,6 +132,10 @@ func TestSnapshotFailingPartWayBreaksTheConnection(t *testing.T) {
 			}
 			if _, err := io.Copy(io.Discard, resp.Body); (err == nil) != tc.wantRead {
 				t.Fatalf("reading the body: err = %v", err)
+			}
+			srv.Close() // waits for the handler, so its audit entry is in
+			if got := log.last(); got != http.StatusInternalServerError {
+				t.Fatalf("audited outcome = %d, want 500", got)
 			}
 		})
 	}

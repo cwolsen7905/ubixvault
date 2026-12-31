@@ -68,7 +68,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Public endpoints (health, metrics, console) are not audited.
 	if h.audit == nil || publicEndpoint(r.URL.Path) {
-		h.mux.ServeHTTP(rec, r)
+		h.dispatch(rec, r)
 		return
 	}
 
@@ -94,13 +94,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.mux.ServeHTTP(rec, r)
+	// Deferred, so that a handler that panics still gets its outcome recorded. The
+	// request has already been served; a response-audit failure cannot unwind it,
+	// so it is best-effort (the fail-closed guarantee is on the request).
+	defer func() {
+		resp := base
+		resp.StatusCode = rec.status
+		_ = h.audit.LogResponse(r.Context(), &resp)
+	}()
+	h.dispatch(rec, r)
+}
 
-	resp := base
-	resp.StatusCode = rec.status
-	// The request has already been served; a response-audit failure cannot unwind
-	// it, so it is best-effort (the fail-closed guarantee is on the request).
-	_ = h.audit.LogResponse(r.Context(), &resp)
+// dispatch routes the request. A handler that panics (a snapshot aborting its
+// connection, or a bug) counts as a 500 in audit and metrics, whatever status it
+// had sent; the panic goes on to the HTTP server, which drops the connection.
+func (h *Handler) dispatch(rec *statusRecorder, r *http.Request) {
+	done := false
+	defer func() {
+		if !done {
+			rec.status = http.StatusInternalServerError
+		}
+	}()
+	h.mux.ServeHTTP(rec, r)
+	done = true
 }
 
 // ensureAuditKey installs the barrier's audit HMAC key in the audit broker,
