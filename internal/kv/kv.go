@@ -17,8 +17,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cwolsen7905/ubixvault/internal/storage"
@@ -44,6 +46,7 @@ var (
 	ErrVersionDeleted   = errors.New("kv: version is deleted")
 	ErrVersionDestroyed = errors.New("kv: version is destroyed")
 	ErrInvalidPath      = errors.New("kv: invalid secret path")
+	ErrCASMismatch      = errors.New("kv: check-and-set parameter did not match the current version")
 )
 
 // VersionMeta describes one version of a secret.
@@ -64,12 +67,22 @@ type Metadata struct {
 	Versions       map[int]*VersionMeta `json:"versions"`
 }
 
+// lockStripes is how many locks the secret paths share. Two paths that land on
+// the same one only wait for each other; correctness needs no more than one.
+const lockStripes = 64
+
 // Engine is a KV v2 secrets engine mounted at a storage prefix.
 type Engine struct {
 	store  Storage
 	prefix string
 	maxVer int
 	now    func() time.Time
+
+	// writeMu serializes changes to one secret: each is a read-modify-write of
+	// its metadata. Striped by path so a slow storage write to one secret does
+	// not hold up the rest. Only the active replica writes, so an in-process
+	// lock is enough.
+	writeMu [lockStripes]sync.Mutex
 }
 
 // New returns a KV engine storing under prefix (e.g. "secret").
@@ -98,14 +111,39 @@ func (e *Engine) validatePath(path string) error {
 	return nil
 }
 
+// lock takes the write lock for path and returns the function that releases it.
+func (e *Engine) lock(path string) (unlock func()) {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(path)) // a hash.Hash never returns an error
+	mu := &e.writeMu[h.Sum32()%lockStripes]
+	mu.Lock()
+	return mu.Unlock
+}
+
 // Write stores data as a new version and returns its metadata.
 func (e *Engine) Write(ctx context.Context, path string, data map[string]any) (*VersionMeta, error) {
+	return e.write(ctx, path, data, nil)
+}
+
+// WriteCAS is Write, but only if the secret's current version is cas; otherwise
+// it stores nothing and returns [ErrCASMismatch]. A cas of 0 means the secret
+// must not exist yet. A deleted or destroyed version still counts as current,
+// as in Vault.
+func (e *Engine) WriteCAS(ctx context.Context, path string, data map[string]any, cas int) (*VersionMeta, error) {
+	return e.write(ctx, path, data, &cas)
+}
+
+func (e *Engine) write(ctx context.Context, path string, data map[string]any, cas *int) (*VersionMeta, error) {
 	if err := e.validatePath(path); err != nil {
 		return nil, err
 	}
+	defer e.lock(path)()
 	meta, err := e.loadMeta(ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	if cas != nil && *cas != meta.CurrentVersion {
+		return nil, ErrCASMismatch
 	}
 	now := e.now()
 	version := meta.CurrentVersion + 1
@@ -199,6 +237,7 @@ func (e *Engine) Destroy(ctx context.Context, path string, versions ...int) erro
 	if err := e.validatePath(path); err != nil {
 		return err
 	}
+	defer e.lock(path)()
 	meta, err := e.readExistingMeta(ctx, path)
 	if err != nil {
 		return err
@@ -234,6 +273,7 @@ func (e *Engine) DeleteMetadata(ctx context.Context, path string) error {
 	if err := e.validatePath(path); err != nil {
 		return err
 	}
+	defer e.lock(path)()
 	meta, err := e.readExistingMeta(ctx, path)
 	if errors.Is(err, ErrSecretNotFound) {
 		return nil
@@ -263,6 +303,7 @@ func (e *Engine) mutateVersions(ctx context.Context, path string, versions []int
 	if err := e.validatePath(path); err != nil {
 		return err
 	}
+	defer e.lock(path)()
 	meta, err := e.readExistingMeta(ctx, path)
 	if err != nil {
 		return err

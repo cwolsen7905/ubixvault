@@ -6,7 +6,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"reflect"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cwolsen7905/ubixvault/internal/barrier"
 	"github.com/cwolsen7905/ubixvault/internal/storage"
@@ -286,4 +289,102 @@ func TestEncryptedAtRestThroughBarrier(t *testing.T) {
 	if bytes.Contains(raw.Value, []byte("supersecretvalue")) {
 		t.Fatal("plaintext secret found in storage — not encrypted at rest")
 	}
+}
+
+func TestWriteCAS(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine()
+
+	if _, err := e.WriteCAS(ctx, "app", secret("x"), 1); !errors.Is(err, ErrCASMismatch) {
+		t.Fatalf("cas 1 on a missing secret: err = %v", err)
+	}
+	if _, err := e.ReadMetadata(ctx, "app"); !errors.Is(err, ErrSecretNotFound) {
+		t.Fatalf("a refused write created the secret: err = %v", err)
+	}
+	if _, err := e.WriteCAS(ctx, "app", secret("one"), 0); err != nil {
+		t.Fatalf("cas 0 on a missing secret: %v", err)
+	}
+	if _, err := e.WriteCAS(ctx, "app", secret("x"), 0); !errors.Is(err, ErrCASMismatch) {
+		t.Fatalf("cas 0 on an existing secret: err = %v", err)
+	}
+	data, vm, err := e.Read(ctx, "app", 0)
+	if err != nil || vm.Version != 1 || !reflect.DeepEqual(data, secret("one")) {
+		t.Fatalf("after refused write: data = %v, meta = %+v, err = %v", data, vm, err)
+	}
+
+	// A deleted version is still the current one.
+	if err := e.Delete(ctx, "app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.WriteCAS(ctx, "app", secret("x"), 0); !errors.Is(err, ErrCASMismatch) {
+		t.Fatalf("cas 0 on a deleted secret: err = %v", err)
+	}
+	if _, err := e.WriteCAS(ctx, "app", secret("two"), 1); err != nil {
+		t.Fatalf("cas 1 on deleted version 1: %v", err)
+	}
+
+	// Removing the secret entirely starts it over.
+	if err := e.DeleteMetadata(ctx, "app"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.WriteCAS(ctx, "app", secret("new"), 0); err != nil {
+		t.Fatalf("cas 0 after DeleteMetadata: %v", err)
+	}
+}
+
+// slowStorage waits after each read, so that writers without a lock overlap.
+type slowStorage struct{ Storage }
+
+func (s slowStorage) Get(ctx context.Context, key string) (*storage.Entry, error) {
+	entry, err := s.Storage.Get(ctx, key)
+	time.Sleep(time.Millisecond)
+	return entry, err
+}
+
+func TestConcurrentWriters(t *testing.T) {
+	const writers = 8 // below DefaultMaxVersions, so no version ages out
+	ctx := context.Background()
+
+	run := func(write func(e *Engine) error) (*Engine, int) {
+		e := New(slowStorage{storage.NewMemoryBackend()}, "secret")
+		var wg sync.WaitGroup
+		var ok atomic.Int32
+		for range writers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				switch err := write(e); {
+				case err == nil:
+					ok.Add(1)
+				case !errors.Is(err, ErrCASMismatch):
+					t.Errorf("write: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+		return e, int(ok.Load())
+	}
+
+	t.Run("one check-and-set wins", func(t *testing.T) {
+		_, ok := run(func(e *Engine) error {
+			_, err := e.WriteCAS(ctx, "app", secret("x"), 0)
+			return err
+		})
+		if ok != 1 {
+			t.Fatalf("%d writers passed cas 0, want 1", ok)
+		}
+	})
+	t.Run("plain writes lose no version", func(t *testing.T) {
+		e, _ := run(func(e *Engine) error {
+			_, err := e.Write(ctx, "app", secret("x"))
+			return err
+		})
+		meta, err := e.ReadMetadata(ctx, "app")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if meta.CurrentVersion != writers || len(meta.Versions) != writers {
+			t.Fatalf("current = %d with %d versions, want %d", meta.CurrentVersion, len(meta.Versions), writers)
+		}
+	})
 }
