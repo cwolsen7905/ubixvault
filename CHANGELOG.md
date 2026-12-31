@@ -6,6 +6,25 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failed backup no longer destroys or passes for a good one.** `operator
+  snapshot save` emptied the target file before it asked for the snapshot, so a
+  failed run erased the previous backup. And when storage failed part way through,
+  the server ended the response normally, so a partial snapshot was reported as
+  saved. The server now breaks the connection, and the CLI writes to a temporary
+  file, checks it (complete, and holding the keyring), and only then gives it the
+  final name. Snapshot files are now readable by their owner only.
+- **Backup pods no longer match the chart's PodDisruptionBudget,** which cannot size
+  a Job and would block node drains.
+- The chart README's backup token expired after 32 days, and backups with it; its
+  example now sets a one-year `ttl`. **If you followed it, replace your token.**
+
+### Added
+
+- **Backup history:** `operator snapshot save -keep N` and the chart's `backup.keep`
+  keep the newest N timestamped snapshots.
+
 ### Documentation
 
 - The chart README no longer says no image is published: the chart pulls

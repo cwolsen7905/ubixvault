@@ -20,7 +20,10 @@ spec:
       template:
         metadata:
           labels:
-            {{- include "ubixvault.selectorLabels" . | nindent 12 }}
+            # Not the vault's selector labels: the PodDisruptionBudget would match
+            # these pods, cannot size a Job, and would then block node drains.
+            app.kubernetes.io/name: {{ include "ubixvault.name" . }}-backup
+            app.kubernetes.io/instance: {{ .Release.Name }}
             app.kubernetes.io/component: backup
           {{- with .Values.backup.podAnnotations }}
           annotations:
@@ -57,7 +60,7 @@ spec:
                 {{- toYaml .Values.securityContext | nindent 16 }}
               # The distroless image's entrypoint is the ubixvault binary; the
               # operator client reads address/token/TLS from the environment.
-              args: ["operator", "snapshot", "save", {{ printf "%s/ubixvault.snapshot" .Values.backup.mountPath | quote }}]
+              args: ["operator", "snapshot", "save", {{ with .Values.backup.keep }}"-keep", {{ . | int | toString | quote }}, {{ end }}{{ printf "%s/ubixvault.snapshot" .Values.backup.mountPath | quote }}]
               env:
                 - name: UBIXVAULT_ADDR
                   value: {{ include "ubixvault.backupAddress" . | quote }}

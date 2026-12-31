@@ -286,9 +286,10 @@ kubectl -n ubixvault-prod exec -it vault-ubixvault-0 -- \
 
 A CronJob runs `operator snapshot save` against the running vault on a schedule
 and writes the snapshot to a **separate PVC** — put it on a network-backed
-`storageClass` so the backup survives loss of the vault's node. This keeps the
-latest snapshot (timestamped history + object-storage upload are a planned
-follow-up).
+`storageClass` so the backup survives loss of the vault's node. Set
+`backup.keep` to keep that many timestamped snapshots; by default only the latest
+is kept. Each snapshot is checked before it replaces or joins the others, so a
+failed run leaves them as they were. (Object-storage upload is a planned follow-up.)
 
 It needs a token authorized for `sys/snapshot`. Create a least-privilege policy
 and token, then a Secret:
@@ -301,9 +302,10 @@ EOF
 curl -sf -H "X-Vault-Token: $ROOT" -X PUT \
   "$VAULT/v1/sys/policies/acl/backup" --data @backup.json
 
-# 2. A token bound to that policy.
+# 2. A token bound to that policy. Give it a long ttl: the default is 32 days, after
+#    which every backup fails. Note the date and replace it before then.
 TOKEN=$(curl -sf -H "X-Vault-Token: $ROOT" -X POST \
-  "$VAULT/v1/auth/token/create" -d '{"policies":["backup"]}' \
+  "$VAULT/v1/auth/token/create" -d '{"policies":["backup"],"ttl":"8760h"}' \
   | jq -r .auth.client_token)
 
 # 3. A Secret the CronJob reads.
@@ -318,6 +320,7 @@ helm upgrade vault ./deploy/charts/ubixvault \
   --reuse-values \
   --set backup.enabled=true \
   --set backup.tokenSecret=uv-backup-token \
+  --set backup.keep=28 \
   --set backup.schedule="0 */6 * * *" \
   --set backup.persistence.storageClass=<network-backed-class>
 ```

@@ -238,11 +238,13 @@ audit:
 # the unseal shares / KEK. Point persistence.storageClass at a network-backed
 # class so the backup survives loss of the vault's node.
 #
-# This keeps the LATEST snapshot (fixed filename). Timestamped history, retention,
-# and upload to object storage are a planned follow-up (they need an uploader
-# image alongside the shell-less distroless vault image).
+# A failed run never touches the snapshots already there. Upload to object storage
+# is a planned follow-up.
 backup:
   enabled: false
+  # How many timestamped snapshots to keep (28 = a week at the default schedule).
+  # 0 keeps only the latest, under a fixed file name. Size the PVC to match.
+  keep: 0
   schedule: "0 */6 * * *"          # every 6 hours (cron syntax, UTC)
   tokenSecret: ""                  # REQUIRED when enabled: Secret holding a sys/snapshot token
   tokenSecretKey: token
