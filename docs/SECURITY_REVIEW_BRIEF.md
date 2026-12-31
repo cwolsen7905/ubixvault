@@ -98,6 +98,8 @@ and multi-writer/multi-tenant concerns. The central trust boundary is the
    `sudo` holder are deliberate orphans. The parent link is stored as a hash in a
    `sys/token-child/` index — reviewers may want to check the cascade cannot be
    skipped (e.g. a failed index write) or turned against unrelated tokens.
+   A token's accessor is its storage hash (ADR D-026): it is shown to clients and
+   operators and must never be usable as a credential.
 4b. **`internal/jwtauth`, `internal/approle`, `internal/userpass`, `internal/kubeauth`, `internal/certauth`, `internal/ldapauth`**
    — JWS/JWT verification (**algorithm confusion**, `kid`/JWKS handling,
    `exp`/`aud`/issuer checks), AppRole secret-id **constant-time** hash compare,
