@@ -85,7 +85,8 @@ func (b *Backend) ReportApplied(id string, index uint64) {
 	// Measure the node against what the leader had one report earlier: that leaves
 	// it the time between two reports to apply those entries, at any write rate.
 	// Comparing with the leader's index at evaluation time would make a node that
-	// keeps up look behind for as long as writes continue.
+	// keeps up look behind for as long as writes continue. So a node that stops
+	// passes once more and fails the report after; Stabilization must span several.
 	r := appliedReport{index: index, leader: b.r.LastIndex(), at: time.Now()}
 	r.want = r.leader
 	if prev, ok := b.promo.reports[id]; ok {
@@ -163,6 +164,9 @@ func (b *Backend) promoteOnce(p Promotion, now time.Time, onPromote func(string)
 		behind := rep.want > rep.index && rep.want-rep.index > p.Threshold
 		if !fresh || behind {
 			delete(st.caughtUp, s.ID)
+			if !fresh {
+				delete(st.reports, s.ID) // too old to measure the next report against
+			}
 			continue
 		}
 		since, ok := st.caughtUp[s.ID]

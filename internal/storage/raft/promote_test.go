@@ -139,7 +139,9 @@ func TestPromotionWhileWritesContinue(t *testing.T) {
 	const perRound = 8 // over the threshold
 
 	// A replica that stands still while the leader writes stays a non-voter.
+	eventually(t, "the replica catches up", func() bool { return joiner.b.AppliedIndex() >= leader.r.LastIndex() })
 	stuck := joiner.b.AppliedIndex()
+	write(perRound)
 	for range 3 {
 		leader.ReportApplied("n2", stuck)
 		write(perRound)
@@ -147,6 +149,14 @@ func TestPromotionWhileWritesContinue(t *testing.T) {
 	}
 	if isVoter(leader, "n2") {
 		t.Fatal("promoted a replica that is not keeping up")
+	}
+
+	// After a silence the next report is measured against the leader as it is now, not
+	// as it was before.
+	leader.ReportApplied("n2", leader.r.LastIndex())
+	leader.promoteOnce(p, time.Now().Add(2*p.MaxReportAge), nil)
+	if _, ok := leader.promo.reports["n2"]; ok {
+		t.Fatal("a stale report was kept")
 	}
 
 	// One that has everything the leader had at each report is promoted.
