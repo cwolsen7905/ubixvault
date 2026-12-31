@@ -17,6 +17,14 @@ All notable changes to uBixVault are documented here. The format is based on
   header by default and was not affected. **With two proxies in a row, check that the
   inner one passes on the real client,** or clients will share a limit.
 
+### Fixed
+
+- **Raft (experimental): a joining replica is promoted while writes continue.** The
+  leader compared the replica's last report, up to a second old, with its own newest
+  entry. Above about 16 entries a second a replica that kept up could look behind
+  forever and never get its vote, which left the cluster one failure closer to
+  losing its quorum.
+
 ## [1.11.0] - 2026-12-31
 
 > Safe writes, revocation and audit: check-and-set is enforced, any token can be

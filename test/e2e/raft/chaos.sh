@@ -69,7 +69,9 @@ docker pause "$NODE"
 NEW=$(wait_leader_not "$OLD" "$FREEZE_BOUND") || { docker unpause "$NODE"; die "no new leader within ${FREEZE_BOUND}s of freezing $OLD"; }
 took=$(( $(date +%s) - t0 ))
 note "- leader freeze: new leader $NEW after ${took}s (bound ${FREEZE_BOUND}s)"
-kv_put during-freeze "$RANDOM"
+# Straight to the new leader: the Service still lists the frozen pod until its node
+# is marked NotReady, so a single request through it can hang there.
+api_pod "$NEW" POST /v1/secret/data/during-freeze -d "{\"data\":{\"k\":\"$RANDOM\"}}" >/dev/null
 sleep 5
 docker unpause "$NODE"
 # The thawed leader still believes it leads until its first heartbeat round;
