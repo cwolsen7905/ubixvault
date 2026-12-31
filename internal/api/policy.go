@@ -203,6 +203,10 @@ func (h *Handler) tokenCreate(w http.ResponseWriter, r *http.Request) {
 	default:
 		tok, err = h.tokens.Create(r.Context(), req.Policies)
 	}
+	if errors.Is(err, token.ErrTokenNotFound) { // revoked since it was authenticated
+		writeError(w, http.StatusForbidden, "permission denied")
+		return
+	}
 	if err != nil {
 		writeInternal(w, err)
 		return
@@ -251,6 +255,10 @@ func (h *Handler) renewSelf(w http.ResponseWriter, r *http.Request) {
 		ttl = d
 	}
 	renewed, err := h.tokens.Renew(r.Context(), tok.ID, ttl)
+	if errors.Is(err, token.ErrTokenNotFound) || errors.Is(err, token.ErrTokenExpired) { // since it was authenticated
+		writeError(w, http.StatusForbidden, "permission denied")
+		return
+	}
 	if err != nil {
 		writeInternal(w, err)
 		return
