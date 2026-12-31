@@ -1,6 +1,6 @@
 # uBixVault — Roadmap
 
-> **Status:** Active · Last updated 2026-12-31 · Current release **`v1.11.0`**.
+> **Status:** Active · Last updated 2026-12-31 · Current release **`v1.12.0`**.
 > What comes next is under [Next](#next--the-order-of-work). The external security review is an assurance
 > milestone, **not** a version gate, and does **not** hold back v1 or later
 > releases (see `docs/VERSIONING.md`).
@@ -60,11 +60,14 @@ are the plan, not a promise.
 - [x] **Audit that names who**, with rotation on `SIGHUP` and standard output as a
       second device (ADR D-027).
 
-**1.12 — keys and sign-in**
+**1.12 — password guessing** (shipped 2026-12-31)
+- [x] **Login lockout** for userpass and LDAP (ADR D-028).
+- [x] **Rate limits hold behind a proxy.**
+
+**1.13 — keys and sign-in**
 - [ ] **Barrier key rotation** (`sys/rotate`). Rekey changes the unseal shares only; the
       key that encrypts the data never changes. Needs a keyring with several key terms,
       so a design note + ADR first.
-- [x] **Login lockout** for userpass and LDAP (ADR D-028).
 - [ ] **Login MFA** (TOTP first), which control groups build on.
 
 **After that**
@@ -233,6 +236,7 @@ The order of work is under [Next](#next--the-order-of-work); this section is the
 - [x] **Create and update follow existence** (1.9.0) — a new entry needs `create`, an existing one `update`, actions `update`, as in Vault (ADR D-025).
 - [x] **CLI token create and single-key init** (1.10.0): `explicit_max_ttl` caps a token's lifetime, the CLIs' `token create` fields are accepted or refused by name, and `operator init` takes 1 share with threshold 1, as in Vault.
 - [x] **Safe writes, revocation, audit** (1.11.0): KV check-and-set, token accessors and revocation of other tokens (ADR D-026), audit entries that say who asked, on a file and/or standard output (ADR D-027), and backups that a failed run cannot destroy.
+- [x] **Against password guessing** (1.12.0): login lockout for userpass and LDAP (ADR D-028), and a rate limit that cannot be evaded behind a proxy.
 
 ### Toward Vault Enterprise parity (Enterprise-differentiated features)
 Mostly large and compliance-oriented; listed so the gap is explicit (see

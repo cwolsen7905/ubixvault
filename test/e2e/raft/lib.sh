@@ -103,8 +103,15 @@ node_of() { k get pod "$1" -o jsonpath='{.spec.nodeName}'; }
 start_writer() {
   k exec -i loadgen -- sh -c 'cat > /tmp/writer.sh' < "$HERE/writer.sh"
   k exec loadgen -- sh -c "rm -f /tmp/acked /tmp/stop /tmp/attempts; nohup sh /tmp/writer.sh '$SVC' '$ROOT' >/dev/null 2>&1 &"
-  sleep 3
-  [ "$(k exec loadgen -- sh -c 'wc -l < /tmp/acked' 2>/dev/null || echo 0)" -gt 5 ] || die "writer is not acknowledging writes"
+  # The writer sends one request at a time, so one that waits on a replica still
+  # settling after a fault holds up the rest: allow for that, and say how long it took.
+  local n acked=0
+  for n in $(seq 1 30); do
+    sleep 1
+    acked=$(k exec loadgen -- sh -c 'cat /tmp/acked 2>/dev/null | wc -l' 2>/dev/null || echo 0)
+    [ "$acked" -gt 5 ] && { echo "writer: $acked writes acknowledged after ${n}s"; return 0; }
+  done
+  die "writer got only $acked writes acknowledged in 30s"
 }
 stop_writer() {
   k exec loadgen -- touch /tmp/stop

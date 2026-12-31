@@ -6,6 +6,12 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-31
+
+> Harder to guess your way in: repeated wrong passwords lock the account, and the rate
+> limit can no longer be evaded behind a proxy. **Upgrade soon if you use rate limiting
+> behind HAProxy or another proxy that extends `X-Forwarded-For`.** No storage migration.
+
 ### Security
 
 - **Rate limits behind a proxy could be evaded.** With `-rate-limit-trust-forwarded`
@@ -17,14 +23,6 @@ All notable changes to uBixVault are documented here. The format is based on
   header by default and was not affected. **With two proxies in a row, check that the
   inner one passes on the real client,** or clients will share a limit.
 
-### Fixed
-
-- **Raft (experimental): a joining replica is promoted while writes continue.** The
-  leader compared the replica's last report, up to a second old, with its own newest
-  entry. Above about 16 entries a second a replica that kept up could look behind
-  forever and never get its vote, which left the cluster one failure closer to
-  losing its quorum.
-
 ### Added
 
 - **Login lockout, on by default** (ADR D-028). Five wrong passwords in a row lock that
@@ -34,6 +32,14 @@ All notable changes to uBixVault are documented here. The format is based on
   locked accounts, `POST sys/locked-users/<method>/unlock/<name>` unlocks one, and
   `ubixvault_login_lockouts_total` counts them. **An application that keeps retrying an
   old password will now lock its account.**
+
+### Fixed
+
+- **Raft (experimental): a joining replica is promoted while writes continue.** The
+  leader compared the replica's last report, up to a second old, with its own newest
+  entry. Above about 16 entries a second a replica that kept up could look behind
+  forever and never get its vote, which left the cluster one failure closer to
+  losing its quorum.
 
 ## [1.11.0] - 2026-12-31
 
@@ -963,6 +969,7 @@ Eleventh beta: cloud-KMS / HSM auto-unseal — the last 1.0 engineering gate.
   a failing or slow command leaves the vault sealed (fail-safe). Joins the static
   KEK and transit seals behind the same interface.
 
+[1.12.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.12.0
 [1.11.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.11.0
 [1.10.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.10.0
 [1.9.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.9.0

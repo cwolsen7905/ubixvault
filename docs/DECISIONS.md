@@ -831,7 +831,7 @@ adds are not listed. Standard output blocks if nothing reads it.
 
 ## D-028 — Wrong passwords lock the account, on by default
 
-**Status:** Proposed · 2026-12-31
+**Status:** Accepted · 2026-12-31 · ships in 1.12.0
 
 **Decision:** five wrong passwords in a row lock a userpass or LDAP account for 15
 minutes, Vault's defaults. The count is kept in memory on the active replica. LDAP
