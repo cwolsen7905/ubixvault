@@ -856,3 +856,25 @@ includes: a secret ID is random and too long to guess.
 administrator can unlock it, and should have another way in. A restart or failover
 forgets the counts, which gives a guesser another five tries. With more than
 100,000 names failing at once, the ones with the fewest failures are dropped first.
+
+## D-029 — Barrier key rotation: a keyring with terms, and the master key kept in memory
+
+**Status:** Proposed · 2027-01-01
+
+**Decision:** `sys/rotate` adds a new data key ("term") and keeps the old ones for
+reading, as in Vault. To save the new keyring without asking for the unseal shares, the
+barrier keeps the master key in memory while unsealed. Re-encrypting old data is a
+separate command in a later release.
+
+**Why:** the key that encrypts all data never changes today, so a leak means building a
+new vault, and AES-GCM with random nonces has a limit of 2^32 encryptions per key.
+
+**How:** `docs/design/barrier-key-rotation.md`.
+
+**Options rejected:** *Ask for the unseal shares at each rotation*: no automatic
+rotation, and a Shamir standby could not load new keys at a failover. *Re-encrypt
+everything at each rotation*: slow on a large vault, and a riskier first step.
+
+**Trade-off / follow-up:** a memory compromise now also exposes the master key; the
+answer is to rekey and then rotate. After the first rotation, 1.12 and earlier cannot
+open the vault.
