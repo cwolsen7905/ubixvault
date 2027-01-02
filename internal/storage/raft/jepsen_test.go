@@ -445,7 +445,8 @@ func linearizable(ops []jepOp, budget int) jepResult {
 	// in windows of consecutive operations. Every window after the first starts
 	// from an unknown register value, and a read of a value whose write is not
 	// in the window is left out (its source lies before it): both only weaken
-	// the check, never fail a legal history.
+	// the check, never fail a legal history. A read of nothing cannot be traced
+	// to its delete that way, so deletes that may still act are carried over.
 	const window = 250
 	sorted := append([]jepOp(nil), ops...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].inv < sorted[j].inv })
@@ -466,7 +467,7 @@ func linearizable(ops []jepOp, budget int) jepResult {
 					kept = append(kept, op)
 				}
 			}
-			chunk = kept
+			chunk = append(pendingDeletes(sorted[:lo], chunk), kept...)
 		}
 		switch linearizableWindow(chunk, budget, lo > 0) {
 		case jepViolation:
@@ -479,6 +480,28 @@ func linearizable(ops []jepOp, budget int) jepResult {
 		}
 	}
 	return worst
+}
+
+// pendingDeletes returns the deletes in before that may take effect inside the window
+// chunk, as optional operations: those still running when it starts, and those with an
+// unknown outcome. The latter are settled once a write or delete that began after they
+// returned has been acknowledged: Raft has by then committed them or dropped them.
+func pendingDeletes(before, chunk []jepOp) []jepOp {
+	start := chunk[0].inv
+	settled := int64(-1)
+	for _, op := range before {
+		if op.kind != jepRead && !op.info && op.ret < start {
+			settled = max(settled, op.inv)
+		}
+	}
+	var out []jepOp
+	for _, op := range before {
+		if op.kind == jepDelete && (op.ret >= start || op.info && op.ret >= settled) {
+			op.info = true
+			out = append(out, op)
+		}
+	}
+	return out
 }
 
 // jepUnknown is a register whose value is not known yet: the first read fixes it.
@@ -678,5 +701,52 @@ func TestLinearizableCheckerLongHistory(t *testing.T) {
 	near = append(near, jepOp{key: "k", kind: jepRead, val: "v4990", inv: at, ret: at + 1})
 	if got := linearizable(near, 300_000); got != jepViolation {
 		t.Fatalf("stale read inside the window: %v, want a violation", got)
+	}
+}
+
+// A window must not fail a read of nothing whose delete began just before it, and must
+// still fail one that no delete explains.
+func TestLinearizableAcrossWindows(t *testing.T) {
+	// history has one write per tick, then a write racing the delete under test at the
+	// start of the second window (operation 125), then a read of nothing.
+	history := func(del *jepOp) []jepOp {
+		var ops []jepOp
+		add := func(kind jepKind, val string, inv, ret int64) {
+			ops = append(ops, jepOp{key: "k", kind: kind, val: val, inv: inv, ret: ret})
+		}
+		n := 125
+		if del != nil {
+			n--
+			ops = append(ops, *del)
+		}
+		for i := range n {
+			add(jepWrite, fmt.Sprint("w", i), int64(i*10), int64(i*10+5))
+		}
+		add(jepWrite, "last", 2000, 2050)
+		add(jepRead, "", 2100, 2101)
+		for i := range 200 {
+			add(jepWrite, fmt.Sprint("x", i), int64(3000+i*10), int64(3005+i*10))
+		}
+		return ops
+	}
+	for _, tc := range []struct {
+		name string
+		del  *jepOp
+		want jepResult
+	}{
+		{"delete still running", &jepOp{key: "k", kind: jepDelete, inv: 1999, ret: 2060}, jepOK},
+		{"delete with an unknown outcome", &jepOp{key: "k", kind: jepDelete, inv: 1990, ret: 1995, info: true}, jepOK},
+		{"unknown delete settled long before", &jepOp{key: "k", kind: jepDelete, inv: 101, ret: 102, info: true}, jepViolation},
+		{"no delete at all: a lost write", nil, jepViolation},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Only the second window: the first one sees everything before it.
+			ops := history(tc.del)
+			sort.Slice(ops, func(i, j int) bool { return ops[i].inv < ops[j].inv })
+			chunk := ops[125:]
+			if got := linearizableWindow(append(pendingDeletes(ops[:125], chunk), chunk...), 10_000, true); got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
