@@ -6,6 +6,11 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.12.1] - 2027-01-01
+
+> Failover fix for high availability on MySQL or MariaDB. **Upgrade if you run more than
+> one replica on either.** No storage migration.
+
 ### Fixed
 
 - **High availability on MySQL or MariaDB: a standby could be kept from taking over.**
@@ -978,6 +983,7 @@ Eleventh beta: cloud-KMS / HSM auto-unseal — the last 1.0 engineering gate.
   a failing or slow command leaves the vault sealed (fail-safe). Joins the static
   KEK and transit seals behind the same interface.
 
+[1.12.1]: https://github.com/ubixsys/ubixvault/releases/tag/v1.12.1
 [1.12.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.12.0
 [1.11.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.11.0
 [1.10.0]: https://github.com/ubixsys/ubixvault/releases/tag/v1.10.0

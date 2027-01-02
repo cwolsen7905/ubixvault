@@ -1,6 +1,6 @@
 # uBixVault — Roadmap
 
-> **Status:** Active · Last updated 2026-12-31 · Current release **`v1.12.0`**.
+> **Status:** Active · Last updated 2026-12-31 · Current release **`v1.12.1`**.
 > What comes next is under [Next](#next--the-order-of-work). The external security review is an assurance
 > milestone, **not** a version gate, and does **not** hold back v1 or later
 > releases (see `docs/VERSIONING.md`).
