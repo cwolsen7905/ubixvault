@@ -859,7 +859,7 @@ forgets the counts, which gives a guesser another five tries. With more than
 
 ## D-029 — Barrier key rotation: a keyring with terms, and the master key kept in memory
 
-**Status:** Proposed · 2027-01-01
+**Status:** Accepted · 2027-01-01
 
 **Decision:** `sys/rotate` adds a new data key ("term") and keeps the old ones for
 reading, as in Vault. To save the new keyring without asking for the unseal shares, the
@@ -876,5 +876,6 @@ rotation, and a Shamir standby could not load new keys at a failover. *Re-encryp
 everything at each rotation*: slow on a large vault, and a riskier first step.
 
 **Trade-off / follow-up:** a memory compromise now also exposes the master key; the
-answer is to rekey and then rotate. After the first rotation, 1.12 and earlier cannot
+answer is to replace it and then rotate. Auto-unseal vaults cannot replace it today, so
+that is part of this work. After the first rotation, 1.12 and earlier cannot
 open the vault.

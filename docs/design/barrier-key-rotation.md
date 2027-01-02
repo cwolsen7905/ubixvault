@@ -1,6 +1,6 @@
 # Design: barrier key rotation
 
-**Status:** Proposed, 2027-01-01. ADR D-029. No code yet.
+**Status:** Accepted, 2027-01-01. ADR D-029. No code yet.
 
 ## The problem
 
@@ -55,7 +55,7 @@ key).
 
 Cost: someone who can read the process's memory gets the master key. They already get the
 barrier key, which opens all data. What is new is that the master key also opens keys
-added later, until a rekey. **After a memory compromise, rekey and then rotate.**
+added later, until the master key is replaced too. See "After a leak".
 
 Rejected: *ask for the unseal shares each time*. That rules out automatic rotation, differs
 from Vault, and a Shamir standby could not load new keys when it takes over.
@@ -68,9 +68,29 @@ before it serves as active, or it could not read what was written since.
 - It reloads the keyring every few seconds, and **always before becoming active**.
 - A rekey changes the master key, so the new one is also saved at `core/master`, encrypted
   under the current term. A standby that cannot open the keyring tries that one.
+- **A rotation writes `core/master` again under the new term**, in this order: keyring,
+  then `core/master`. Otherwise the old term would still open the new master key, and with
+  it every later term. Becoming active repeats that step, in case a crash came between.
 - If neither opens it, the standby gives up the lock and seals itself. With auto-unseal it
   then recovers alone; with Shamir it needs unsealing. Refusing is better than serving
   errors for data it cannot read.
+
+## After a leak
+
+Suppose someone has the barrier key, the master key, or both, from memory or a core dump.
+
+1. **Replace the master key, then rotate.** Both are needed: the old master key opens a
+   keyring that is only rotated, and the old barrier key stays the current one after only
+   a rekey.
+2. Cut off their access to storage first. Between the two steps `core/master` is readable
+   with the old barrier key. Someone who reads storage throughout can follow along.
+3. Change the secrets themselves. Nothing here protects what was already readable.
+
+**With auto-unseal there is no rekey today** (`ErrRekeyNotShamir`), so step 1 would be
+impossible. This work therefore adds it: make a new master key, have the seal wrap it,
+save it at `core/auto-master`, and re-encrypt the keyring. It is authorized by the recovery
+keys, as `generate-root` is. Two records change, so the new wrapped key is saved beside the
+old one first and unsealing tries both: a crash between them must not lock the vault.
 
 ## Re-encrypting old data (second release)
 
@@ -91,6 +111,9 @@ Secrets that were readable should still be changed at their source.
 - A failed save, and a save that succeeded but reported an error, both leave a usable vault.
 - Concurrent reads and writes during rotations, with the race detector.
 - HA: rotate, fail over at once, read everything. Then rekey and rotate, and fail over.
+- After rekey and rotate, the old barrier key and old master key together open neither the
+  keyring nor `core/master`.
+- Auto-unseal: replace the master key with a crash at each step; the vault still unseals.
 - Snapshot before, rotate, restore; snapshot after, restore into an empty vault.
 - 1.12.0 refuses a rotated vault with an error, and changes nothing.
 
@@ -98,5 +121,6 @@ Secrets that were readable should still be changed at their source.
 
 1. Keyring with terms, and the new data format, with no way to rotate yet.
 2. Master key kept; standby reload; `core/master`.
-3. `sys/rotate`, `sys/key-status`, the CLI, then automatic rotation.
-4. Next release: re-encryption.
+3. Replacing the master key with auto-unseal.
+4. `sys/rotate`, `sys/key-status`, the CLI, then automatic rotation.
+5. Next release: re-encryption.
