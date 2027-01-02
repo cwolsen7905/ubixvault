@@ -70,18 +70,11 @@ func NewMySQLBackend(dsn string) (*MySQLBackend, error) {
 // until it gives the connection up: after 8 hours by default.
 const mysqlIdleTimeout = 10 * time.Second
 
-// openMySQL opens the connection pool for dsn. A wait_timeout in the DSN wins over
-// [mysqlIdleTimeout].
+// openMySQL opens the connection pool for dsn.
 func openMySQL(dsn string) (*sql.DB, error) {
-	cfg, err := mysql.ParseDSN(dsn)
+	cfg, idle, err := mysqlConfig(dsn)
 	if err != nil {
 		return nil, err
-	}
-	if cfg.Params["wait_timeout"] == "" {
-		if cfg.Params == nil {
-			cfg.Params = map[string]string{}
-		}
-		cfg.Params["wait_timeout"] = strconv.Itoa(int(mysqlIdleTimeout.Seconds()))
 	}
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
@@ -91,8 +84,29 @@ func openMySQL(dsn string) (*sql.DB, error) {
 	db.SetMaxOpenConns(10)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(3 * time.Minute)
-	db.SetConnMaxIdleTime(mysqlIdleTimeout / 2) // retire ours before the server does
+	db.SetConnMaxIdleTime(idle / 2) // retire ours before the server does
 	return db, nil
+}
+
+// mysqlConfig parses dsn and reports the idle timeout its connections will have:
+// the DSN's own wait_timeout, or else [mysqlIdleTimeout], which it adds.
+func mysqlConfig(dsn string) (*mysql.Config, time.Duration, error) {
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return nil, 0, err
+	}
+	if v, ok := cfg.Params["wait_timeout"]; ok {
+		secs, err := strconv.Atoi(v)
+		if err != nil || secs < 1 {
+			return nil, 0, fmt.Errorf("wait_timeout in the DSN must be a whole number of seconds, 1 or more; got %q", v)
+		}
+		return cfg, time.Duration(secs) * time.Second, nil
+	}
+	if cfg.Params == nil {
+		cfg.Params = map[string]string{}
+	}
+	cfg.Params["wait_timeout"] = strconv.Itoa(int(mysqlIdleTimeout.Seconds()))
+	return cfg, mysqlIdleTimeout, nil
 }
 
 // mysqlMigrations[i] takes the schema from version i to i+1. Every statement
