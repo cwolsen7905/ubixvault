@@ -255,3 +255,32 @@ func TestHALockHandleFencesBeforeAcquire(t *testing.T) {
 		t.Fatalf("Put once held: %v", err)
 	}
 }
+
+// A replica that freezes or loses its network partway through a fenced write leaves
+// a transaction open that holds the lock row. A standby must still take over soon.
+func TestHALockSurvivesStrandedWrite(t *testing.T) {
+	ctx := context.Background()
+	name := lockName(t)
+	a, b := replica(t), replica(t)
+	la := a.HALock(name, "a", "https://a:8200", fastLock)
+	lb := b.HALock(name, "b", "https://b:8200", fastLock)
+	lost := acquireWithin(t, la, 5*time.Second)
+
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback() })
+	var holder string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT holder_id FROM "+mysqlLockTable+" WHERE name = ? LOCK IN SHARE MODE", name).Scan(&holder); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	acquireWithin(t, lb, mysqlIdleTimeout+5*time.Second)
+	t.Logf("standby took over after %s", time.Since(start).Round(100*time.Millisecond))
+	if !closedWithin(lost, time.Second) {
+		t.Error("the old holder still believes it holds the lock")
+	}
+}

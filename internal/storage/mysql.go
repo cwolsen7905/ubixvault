@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,13 +42,10 @@ type MySQLBackend struct {
 // NewMySQLBackend opens a connection pool to the server described by dsn (a
 // go-sql-driver DSN), verifies connectivity, and ensures the schema exists.
 func NewMySQLBackend(dsn string) (*MySQLBackend, error) {
-	db, err := sql.Open("mysql", dsn)
+	db, err := openMySQL(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("storage: open mysql: %w", err)
 	}
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(5)
-	db.SetConnMaxLifetime(3 * time.Minute)
 
 	b := &MySQLBackend{db: db}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -62,6 +60,39 @@ func NewMySQLBackend(dsn string) (*MySQLBackend, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// mysqlIdleTimeout is how long the server lets a connection of ours sit idle,
+// inside a transaction or not, before it closes it and rolls back.
+//
+// A fenced write holds a lock on the HA lock row. If its replica freezes or drops
+// off the network partway, the server is never told, and no standby can take over
+// until it gives the connection up: after 8 hours by default.
+const mysqlIdleTimeout = 10 * time.Second
+
+// openMySQL opens the connection pool for dsn. A wait_timeout in the DSN wins over
+// [mysqlIdleTimeout].
+func openMySQL(dsn string) (*sql.DB, error) {
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Params["wait_timeout"] == "" {
+		if cfg.Params == nil {
+			cfg.Params = map[string]string{}
+		}
+		cfg.Params["wait_timeout"] = strconv.Itoa(int(mysqlIdleTimeout.Seconds()))
+	}
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(connector)
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(3 * time.Minute)
+	db.SetConnMaxIdleTime(mysqlIdleTimeout / 2) // retire ours before the server does
+	return db, nil
 }
 
 // mysqlMigrations[i] takes the schema from version i to i+1. Every statement

@@ -6,6 +6,15 @@ All notable changes to uBixVault are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **High availability on MySQL or MariaDB: a standby could be kept from taking over.**
+  Each write briefly locks the row that decides which replica is active. If the active
+  replica froze or lost its network partway through a write, the database kept that lock
+  until it gave up on the connection: after 8 hours by default (`wait_timeout`). The
+  vault had no active replica meanwhile. Connections now ask for a 10-second limit. Set
+  `wait_timeout` in the DSN to choose another.
+
 ## [1.12.0] - 2026-12-31
 
 > Harder to guess your way in: repeated wrong passwords lock the account, and the rate
