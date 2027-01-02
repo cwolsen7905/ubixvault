@@ -162,6 +162,7 @@ func retryable(err error) bool {
 		case 1040, // ER_CON_COUNT_ERROR — too many connections
 			1053, // ER_SERVER_SHUTDOWN — shutdown in progress
 			1203, // ER_TOO_MANY_USER_CONNECTIONS
+			1213, // ER_LOCK_DEADLOCK — rolled back; running it again is the remedy
 			2006, // CR_SERVER_GONE_ERROR — server has gone away
 			2013: // CR_SERVER_LOST — lost connection during query
 			return true

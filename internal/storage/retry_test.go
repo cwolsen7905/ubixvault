@@ -191,6 +191,8 @@ func TestRetryableClassification(t *testing.T) {
 		{"wrapped net error", errors.New("x: " + tempNetErr{}.Error()), false}, // string only, not a net.Error
 		{"driver bad conn", driver.ErrBadConn, true},
 		{"mysql server gone", &mysql.MySQLError{Number: 2006}, true},
+		{"mysql deadlock", &mysql.MySQLError{Number: 1213}, true},
+		{"mysql lock wait timeout: already waited long enough", &mysql.MySQLError{Number: 1205}, false},
 		{"mysql lost conn", &mysql.MySQLError{Number: 2013}, true},
 		{"mysql duplicate key (permanent)", &mysql.MySQLError{Number: 1062}, false},
 		{"invalid key (permanent)", ErrInvalidKey, false},
