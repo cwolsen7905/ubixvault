@@ -146,8 +146,14 @@ start_writer
 
 # ------------------------------------------------------ 4. PVC loss, pod -2
 remove_peer() { # pod — fails the run unless the API accepted it
+  # 503 means "not the leader, retry": the Service may still route to the old
+  # leader just after a handover.
   local code
-  code=$(api POST /v1/sys/storage/raft/remove-peer -d "{\"server_id\":\"$1\"}" -o /dev/null -w '%{http_code}')
+  for _ in $(seq 1 30); do
+    code=$(api POST /v1/sys/storage/raft/remove-peer -d "{\"server_id\":\"$1\"}" -o /dev/null -w '%{http_code}')
+    [ "$code" = 503 ] || break
+    sleep 1
+  done
   case "$code" in 200|204) ;; *) die "remove-peer $1 answered HTTP $code" ;; esac
 }
 wipe_and_rejoin() { # ordinal
